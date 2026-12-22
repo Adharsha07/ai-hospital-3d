@@ -10,6 +10,8 @@ It grew out of the hospital example of the [AI Architecture Explorer](https://ad
 
 All data is fictional and everything runs in your browser. No AI service is contacted.
 
+**Ride along in 3D** shows the same trip over the whole screen, from inside the tube, with what happens in every room.
+
 ## Run it
 
 ```bash
@@ -25,7 +27,9 @@ node scripts/verify.cjs http://localhost:4173/   # browser checks against `npm r
 - People are people and AI is always a robot, so you can see who does what. Only the specialist that gets the question moves, and the front door stays shut when a question is refused.
 - `src/ui/hospital/scene.ts` draws the building with three.js, `rooms.ts` furnishes and moves the rooms, and `kit.ts` makes the furniture, people and robots. One unit is one CSS pixel, and the front of the building lies exactly on the page, so every room is an ordinary button with ordinary text in front of the drawing. The camera only moves behind that plane.
 - `src/ui/hospital/Hospital.tsx` measures the rooms from the page layout and loads the 3D code after the page is there.
-- Nothing is drawn while nothing moves. With "reduce motion" switched on the building holds still, and without WebGL the same rooms are shown flat.
+- `src/ui/hospital/rideScene.ts` is the ride: the same rooms (`shell.ts`) stand around a courtyard and the camera travels with the capsule, inside the tube. `Ride.tsx` holds its text, buttons and pace.
+- People and robots breathe, blink and work while they are on the screen; "Stop motion" ends that, and slow devices leave it out.
+- Otherwise nothing is drawn while nothing moves. With "reduce motion" switched on the building holds still, and without WebGL the same rooms are shown flat.
 - The way a question takes is computed by the same functions as the rest of the site (`src/architectures/healthcareAsk.ts`).
 
 Rules of thumb: `core/`, `data/` and `sim/` never import from `ui/`; texts live in `src/architectures/`.
