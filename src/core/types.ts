@@ -357,6 +357,8 @@ export type TripEnd = 'answer' | 'person' | 'asks' | 'refused' | 'unknown';
 export interface Trip {
   stops: Stop[];
   end: TripEnd;
+  /** The component that takes the job, once that is known. */
+  helper?: string;
   title: string;
   /** What the person sees. */
   text: string;

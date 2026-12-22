@@ -172,11 +172,11 @@ export function healthcareAsk(idx: PolicyIndex, history: ArrivalDay[]): Ask {
     const may = authorize(role, to);
     if (!may.allowed) {
       stops.push({ segment: 'router', plain: `${why}: it belongs to ${nameOf(to)}. But ${who} may not use that, so it stops here.`, technical: `${scored} Module permission for role ${role}: denied.` });
-      return { stops, end: 'refused', title: 'Stopped at the router', text: `Sorry, ${who} may not use ${nameOf(to)}. Try the same question as somebody else.`, technical: may.note };
+      return { stops, end: 'refused', helper: to, title: 'Stopped at the router', text: `Sorry, ${who} may not use ${nameOf(to)}. Try the same question as somebody else.`, technical: may.note };
     }
     stops.push({ segment: 'router', plain: `${why}, so it goes to ${nameOf(to)}.`, technical: `${scored} Module permission for role ${role}: ${may.level === 'allow' ? 'allowed' : 'allowed, with limits'}.` });
     const rest = work(to, red.text, idx, history);
-    return { ...rest, stops: [...stops, ...rest.stops] };
+    return { ...rest, helper: to, stops: [...stops, ...rest.stops] };
   };
   const technical = 'An API checks the session token, RBAC and PHI, a LangGraph orchestrator classifies the intent, one of five modules fetches the evidence, an LLM drafts from it, and output validation decides what is released.';
   return { technical, roles: ROLES, examples: EXAMPLES, run };

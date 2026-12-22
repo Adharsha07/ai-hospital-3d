@@ -18,6 +18,8 @@ describe('ask it a question', () => {
     Object.values(ends).forEach((t) => expect(way(t)).toEqual(WAY.slice(0, t.stops.length)));
     expect(way(ends['Not allowed'])).toEqual(['people', 'door']);
     expect(way(ends['Too vague'])).toEqual(['people', 'door', 'router']);
+    // the 3D picture lights up this specialist, and none when nobody was chosen
+    expect(Object.values(ends).map((t) => t.helper)).toEqual(['knowledge', 'forecast', 'analytics', 'documents', 'workflow', undefined, undefined]);
     expect(ends['A hospital rule'].text).toMatch(/pharmacist/);
     expect(ends['A hospital rule'].source).toMatch(/P-MED-11/);
   });

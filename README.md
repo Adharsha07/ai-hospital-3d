@@ -22,7 +22,8 @@ node scripts/verify.cjs http://localhost:4173/   # browser checks against `npm r
 
 ## How the 3D works
 
-- `src/ui/hospital/scene.ts` draws the building with three.js. One unit is one CSS pixel, and the front of the building lies exactly on the page, so every room is an ordinary button with ordinary text in front of the drawing. The camera only moves behind that plane.
+- People are people and AI is always a robot, so you can see who does what. Only the specialist that gets the question moves, and the front door stays shut when a question is refused.
+- `src/ui/hospital/scene.ts` draws the building with three.js, `rooms.ts` furnishes and moves the rooms, and `kit.ts` makes the furniture, people and robots. One unit is one CSS pixel, and the front of the building lies exactly on the page, so every room is an ordinary button with ordinary text in front of the drawing. The camera only moves behind that plane.
 - `src/ui/hospital/Hospital.tsx` measures the rooms from the page layout and loads the 3D code after the page is there.
 - Nothing is drawn while nothing moves. With "reduce motion" switched on the building holds still, and without WebGL the same rooms are shown flat.
 - The way a question takes is computed by the same functions as the rest of the site (`src/architectures/healthcareAsk.ts`).

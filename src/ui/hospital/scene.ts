@@ -1,8 +1,12 @@
 import {
-  BoxGeometry, CapsuleGeometry, Color, ConeGeometry, CurvePath, CylinderGeometry, DirectionalLight, DoubleSide, Group, HemisphereLight,
-  LineCurve3, Matrix4, Mesh, MeshLambertMaterial, PCFShadowMap, Path, PerspectiveCamera, PlaneGeometry, PointLight, QuadraticBezierCurve3, Scene, Shape, ShapeGeometry,
-  SphereGeometry, TorusGeometry, TubeGeometry, Vector3, WebGLRenderer, type BufferGeometry, type Object3D,
+  CapsuleGeometry, CurvePath, CylinderGeometry, DirectionalLight, DoubleSide, Group, HemisphereLight, LineCurve3, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial,
+  NeutralToneMapping, PCFShadowMap, Path, PerspectiveCamera, PlaneGeometry, PMREMGenerator, PointLight, QuadraticBezierCurve3, Scene, ShaderMaterial, Shape, ShapeGeometry,
+  SphereGeometry, TorusGeometry, TubeGeometry, Vector3, WebGLRenderer, type Object3D, type Texture,
 } from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import type { TripEnd } from '../../core/types';
+import { corners, kit, NIGHT, picture, type Mat } from './kit';
+import { clamp, ease, furnish, verdict, type Act, type News } from './rooms';
 
 /**
  * The hospital in 3D: a building without its front wall, one room per segment, and a pneumatic tube that carries the
@@ -12,9 +16,11 @@ import {
 export interface Room { id: string; x: number; y: number; w: number; h: number }
 export interface Layout { width: number; height: number; rooms: Room[] }
 /** Rooms on the way of the question in order, how many it has reached, and whether the answer goes back to the first. */
-export interface Way { stops: string[]; at: number; back: boolean }
+export interface Way { stops: string[]; at: number; back: boolean; helper?: string; end: TripEnd }
 export interface Hospital {
   layout(l: Layout): void;
+  /** Get all materials ready without holding up the page. Nothing is drawn before. */
+  prepare(): Promise<void>;
   way(w: Way | null): void;
   /** Where the visitor looks from: -1 to 1 in both directions. */
   look(x: number, y: number): void;
@@ -25,9 +31,6 @@ export interface Hospital {
 export const ROOM_COLORS: Record<string, string> = {
   people: '#2f6cc4', door: '#8b4a92', router: '#0e8580', work: '#c98a12', data: '#2f7f52', safety: '#d5573b', quality: '#5a6c7c',
 };
-const GREY = new Color('#aebcc0');
-const ease = (t: number) => 1 - (1 - t) ** 3;
-const clamp = (t: number) => Math.min(1, Math.max(0, t));
 
 interface Built {
   id: string;
@@ -35,24 +38,38 @@ interface Built {
   at: Vector3;
   lean: number;
   center: Vector3;
-  mats: { m: MeshLambertMaterial; base: Color }[];
+  mats: Mat[];
+  /** Where a sign pops up if a question ends here, in pixels of the room. */
+  spot: Vector3;
   dim: number;
   dimTo: number;
   /** Seconds since the question arrived; the furniture moves with it. */
   since: number;
-  act: (s: number) => void;
+  act: Act;
 }
 
 export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospital {
   const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const sharp = Math.min(window.devicePixelRatio || 1, 2);
+  renderer.setPixelRatio(sharp);
+  renderer.toneMapping = NeutralToneMapping;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
   const scene = new Scene();
   const camera = new PerspectiveCamera();
-  scene.add(new HemisphereLight('#ffffff', '#b9c9c8', 2.1));
-  const sun = new DirectionalLight('#fff6e6', 1.7);
+  // glass and metal need something to reflect: a plain bright studio
+  const pm = new PMREMGenerator(renderer);
+  const studio = new RoomEnvironment();
+  const env = pm.fromScene(studio, 0.04);
+  studio.dispose();
+  pm.dispose();
+  scene.environment = env.texture;
+  scene.environmentIntensity = 0.38;
+  scene.add(new HemisphereLight('#ffffff', '#c4d0cc', 0.72));
+  const sun = new DirectionalLight('#fff1dc', 1.75);
   sun.castShadow = true;
+  // a little light from both sides, for the side walls
+  for (const x of [-1, 1]) { const side = new DirectionalLight('#eaf4ff', 0.55); side.position.set(x, 0.1, 0.25); scene.add(side); }
   scene.add(sun, sun.target);
 
   let size = { w: 1, h: 1 };
@@ -61,9 +78,18 @@ export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospi
   let curve: CurvePath<Vector3> | null = null;
   let stations: number[] = [];
   let capsule: Group | null = null;
+  let glow: PointLight | null = null;
+  let trail: Mesh[] = [];
+  let sign: { o: Mesh; room: Built; since: number } | null = null;
   let where = 0;
   let target = 0;
-  let speed = 0;
+  let ready = false;
+  let gone = false;
+  let busyBefore = false;
+  /** Milliseconds per picture lately, and how much is left out while things move because the device is too slow. */
+  let slow = 0;
+  let less = 0;
+  let count = 0;
   let current: Way | null = null;
   let reached = -1;
   let show = false;
@@ -88,13 +114,16 @@ export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospi
   const free = (o: Object3D) => o.traverse((c) => {
     const m = c as Mesh;
     m.geometry?.dispose();
-    (m.material as MeshLambertMaterial | undefined)?.dispose?.();
+    const mat = m.material as MeshStandardMaterial | undefined;
+    mat?.map?.dispose();
+    mat?.dispose?.();
   });
 
   function build(l: Layout) {
     free(world);
     scene.remove(world);
     world = new Group();
+    sign = null;
     rooms = l.rooms.map((r) => room(r));
     rooms.forEach((r) => world.add(r.group));
     facade(l);
@@ -102,14 +131,14 @@ export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospi
     else if (!still) rooms.forEach((r) => { r.since = 0; });
     scene.add(world);
     const reach = Math.max(l.width, l.height) * 0.62;
-    sun.position.set(l.width * 0.2, l.height * 0.35, 900);
+    sun.position.set(l.width * 0.5 - reach * 0.7, reach * 0.75 - l.height * 0.4, 900);
     sun.target.position.set(l.width / 2, -l.height / 2, -60);
     Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 100, far: 2200 });
     sun.shadow.camera.updateProjectionMatrix();
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.bias = -0.002;
     sun.shadow.normalBias = 0.6;
-    sun.shadow.radius = 3;
+    sun.shadow.radius = 5;
     if (current) way(current, true);
   }
 
@@ -121,49 +150,59 @@ export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospi
       p.moveTo(r.x, -r.y); p.lineTo(r.x + r.w, -r.y); p.lineTo(r.x + r.w, -r.y - r.h); p.lineTo(r.x, -r.y - r.h); p.closePath();
       s.holes.push(p);
     }
-    const m = new Mesh(new ShapeGeometry(s), new MeshLambertMaterial({ color: '#ffffff', emissive: '#ffffff', emissiveIntensity: 0.25 }));
+    const m = new Mesh(new ShapeGeometry(s), new MeshBasicMaterial({ color: '#ffffff', toneMapped: false }));
     world.add(m);
   }
 
   function room(r: Room): Built {
     const g = new Group();
+    const u = r.h / 10;
     const wide = r.w > r.h * 4;
     const d = wide ? r.h * 1.1 : Math.min(r.h * 1.05, r.w * 0.8);
     g.matrixAutoUpdate = false;
-    const mats: Built['mats'] = [];
-    const mat = (color: string, more: object = {}) => {
-      const m = new MeshLambertMaterial({ color, ...more });
-      mats.push({ m, base: new Color(color) });
-      return m;
-    };
-    const add = (geo: BufferGeometry, m: MeshLambertMaterial, x: number, y: number, z: number, parent: Object3D = g) => {
-      const o = new Mesh(geo, m);
+    const mats: Mat[] = [];
+    const k = kit(g, u, mats);
+    const flat = (w: number, h: number, color: string, map: Texture, x: number, y: number, z: number, rx = 0, ry = 0, rough = 0.85) => {
+      const o = k.live(new Mesh(new PlaneGeometry(w, h), k.mat(color, { map, roughness: rough })));
       o.position.set(x, y, z);
-      o.castShadow = o.receiveShadow = true;
-      parent.add(o);
-      return o;
-    };
-    const flat = (w: number, h: number, m: MeshLambertMaterial, x: number, y: number, z: number, rx = 0, ry = 0) => {
-      const o = add(new PlaneGeometry(w, h), m, x, y, z);
       o.rotation.set(rx, ry, 0);
-      o.castShadow = false;
+      o.receiveShadow = true;
+      g.add(o);
     };
+    const shade = (sides: [number, number, number, number], reach?: number) => picture(128, 128, (c) => { c.fillStyle = '#fff'; c.fillRect(0, 0, 128, 128); corners(c, sides, reach); });
     const color = ROOM_COLORS[r.id] ?? '#5a6c7c';
-    // hospital corridors are painted in two halves: the colour of the department below, white above
+    // hospital corridors are painted in two halves, with a rail to hold on to: the colour of the department below, white above
     const low = r.h * 0.36;
-    const wall = mat('#f3f8f7'), paint = mat(color), floor = mat('#d5e0df'), ceil = mat('#e4ecec');
-    for (const [h, y, m] of [[low, low / 2, paint], [r.h - low, low + (r.h - low) / 2, wall]] as const) {
-      flat(r.w, h, m, 0, y, -d);
-      flat(d, h, m, -r.w / 2, y, -d / 2, 0, Math.PI / 2);
-      flat(d, h, m, r.w / 2, y, -d / 2, 0, -Math.PI / 2);
+    const wall = '#f7faf8';
+    for (const [w, x, z, ry] of [[r.w, 0, -d, 0], [d, -r.w / 2, -d / 2, Math.PI / 2], [d, r.w / 2, -d / 2, -Math.PI / 2]]) {
+      const out = new Vector3(ry > 0 ? 1 : ry < 0 ? -1 : 0, 0, ry ? 0 : 1).multiplyScalar(0.6);
+      flat(w, r.h, wall, shade([0.3, 0.2, 0, 0.2]), x, r.h / 2, z, 0, ry);
+      flat(w, low, color, shade([0, 0.28, 0.4, 0.28]), x + out.x, low / 2, z + out.z, 0, ry, 0.6);
+      const long = w / u;
+      const rail = k.add(ry ? k.box(0.24, 0.34, long) : k.box(long, 0.34, 0.24), k.mat('#ffffff'), (x + out.x) / u, low / u, (z + out.z) / u);
+      rail.castShadow = false;
+      const skirt = k.add(ry ? k.box(0.16, 0.45, long) : k.box(long, 0.45, 0.16), k.mat('#ffffff'), (x + out.x) / u, 0.22, (z + out.z) / u);
+      skirt.castShadow = false;
     }
-    flat(r.w, d, floor, 0, 0, -d / 2, -Math.PI / 2);
-    flat(r.w, d, ceil, 0, r.h, -d / 2, Math.PI / 2);
-    // the line on the floor that leads the way
-    flat(r.w, d * 0.05, mat(color), 0, 0.4, -d * 0.16, -Math.PI / 2);
-    const act = furnish(r.id, { u: r.h / 10, w: r.w, d, color, mat, add, g });
-    const k = lean(-r.y, r.h);
-    return { id: r.id, group: g, at: new Vector3(r.x + r.w / 2, -r.y - r.h, 0), lean: k, center: new Vector3(r.x + r.w / 2, -r.y - r.h * 0.2 + k * d * 0.62, -d * 0.62), mats, dim: 0, dimTo: 0, since: still ? 99 : -1, act };
+    // a shiny floor of tiles, with the line in it that leads the way
+    const cols = Math.round(r.w / (u * 1.9)), rows = Math.round(d / (u * 1.9));
+    const floor = picture(Math.min(1024, cols * 40), rows * 40, (c) => {
+      const { width: W, height: H } = c.canvas;
+      for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) { c.fillStyle = (i + j) % 2 ? '#e9f0ee' : '#dbe5e3'; c.fillRect((i * W) / cols, (j * H) / rows, W / cols + 1, H / rows + 1); }
+      c.fillStyle = color; c.fillRect(0, H * 0.83, W, H * 0.055);
+      corners(c, [0.42, 0.3, 0, 0.3], 0.35);
+    });
+    flat(r.w, d, '#ffffff', floor, 0, 0, -d / 2, -Math.PI / 2, 0, 0.28);
+    flat(r.w, d, '#eef3f2', shade([0, 0.2, 0.3, 0.2]), 0, r.h, -d / 2, Math.PI / 2);
+    const X = r.w / 2 / u;
+    const act = furnish(r.id, k, X, -d / u);
+    k.join(g);
+    const l = lean(-r.y, r.h);
+    const x = { people: -X * 0.24, door: X * 0.62, router: X * 0.7, safety: X * 0.66 }[r.id] ?? 0;
+    return {
+      id: r.id, group: g, at: new Vector3(r.x + r.w / 2, -r.y - r.h, 0), lean: l, center: new Vector3(r.x + r.w / 2, -r.y - r.h * 0.2 + l * d * 0.62, -d * 0.62), mats,
+      spot: new Vector3(x * u, r.h * 0.72, -d * 0.2), dim: 0, dimTo: 0, since: still ? 99 : -1, act,
+    };
   }
 
   /** The tube: a loop through the rooms of the way, with round corners. */
@@ -191,29 +230,70 @@ export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospi
       at.forEach((q, k) => { if ((i === 0 ? k < N / 2 : true) && q.distanceToSquared(c) < at[best].distanceToSquared(c)) best = k; });
       return best / N;
     });
-    const glass = new Mesh(new TubeGeometry(curve as never, 420, u * 0.62, 12, true), new MeshLambertMaterial({ color: '#7fc4cf', transparent: true, opacity: 0.28, depthWrite: false, side: DoubleSide }));
+    // glass: almost nothing in the middle, bright at the edges, and one long shine along the top
+    const glass = new Mesh(new TubeGeometry(curve as never, 420, u * 0.74, 20, true), new ShaderMaterial({
+      transparent: true, depthWrite: false, side: DoubleSide,
+      vertexShader: 'varying vec3 vN; varying vec3 vP; varying float vUp; void main() { vN = normalize(normalMatrix * normal); vUp = normal.y; vec4 p = modelViewMatrix * vec4(position, 1.0); vP = p.xyz; gl_Position = projectionMatrix * p; }',
+      fragmentShader: 'varying vec3 vN; varying vec3 vP; varying float vUp; void main() { vec3 n = normalize(vN); float f = 1.0 - abs(dot(n, normalize(-vP))); float edge = smoothstep(0.25, 1.0, f); float shine = gl_FrontFacing ? smoothstep(0.9, 1.0, dot(n, normalize(vec3(-0.35, 0.62, 0.7)))) : 0.0; vec3 c = mix(vec3(0.62, 0.86, 0.9), vec3(0.2, 0.5, 0.58), edge); gl_FragColor = vec4(mix(c, vec3(1.0), shine), 0.13 + edge * 0.5 + shine * 0.75); }',
+    }));
+    glass.renderOrder = 2;
     world.add(glass);
-    const collar = new MeshLambertMaterial({ color: '#56707a' });
-    for (let k = 0; k < 24; k++) {
-      const c = new Mesh(new TorusGeometry(u * 0.66, u * 0.1, 8, 20), collar);
-      const t = k / 24;
+    const metal = new MeshStandardMaterial({ color: '#7d959e', metalness: 0.85, roughness: 0.28 });
+    const collar = new TorusGeometry(u * 0.79, u * 0.13, 10, 28);
+    for (let q = 0; q < 24; q++) {
+      const c = new Mesh(collar, metal);
+      const t = q / 24;
       c.position.copy(curve.getPointAt(t));
       c.lookAt(c.position.clone().add(curve.getTangentAt(t)));
+      c.castShadow = true;
       world.add(c);
     }
     capsule = new Group();
-    const body = new Mesh(new CapsuleGeometry(u * 0.42, u * 1.1, 6, 14), new MeshLambertMaterial({ color: '#ff5a36', emissive: '#ff5a36', emissiveIntensity: 0.55 }));
-    body.rotation.x = Math.PI / 2;
-    const band = new Mesh(new CylinderGeometry(u * 0.46, u * 0.46, u * 0.35, 14), new MeshLambertMaterial({ color: '#ffffff', emissive: '#ffffff', emissiveIntensity: 0.4 }));
-    band.rotation.x = Math.PI / 2;
-    const glow = new PointLight('#ff8a5c', 9000 * (u / 15) ** 2, u * 16);
-    capsule.add(body, band, glow);
+    const red = new MeshStandardMaterial({ color: '#ff5a36', emissive: '#ff4a22', emissiveIntensity: 0.55, roughness: 0.25 });
+    const body = new Mesh(new CapsuleGeometry(u * 0.5, u * 1.15, 8, 20), red);
+    const band = new Mesh(new CylinderGeometry(u * 0.54, u * 0.54, u * 0.5, 20), new MeshStandardMaterial({ color: '#ffffff', emissive: '#ffffff', emissiveIntensity: 0.45, roughness: 0.3 }));
+    body.rotation.x = band.rotation.x = Math.PI / 2;
+    // the light is always there and only its strength changes: a light that comes and goes makes every material start over
+    glow = new PointLight('#ff8a5c', 0, u * 16);
+    glow.userData.full = 6500 * (u / 15) ** 2;
+    world.add(glow);
+    capsule.add(body, band);
+    for (const e of [-1, 1]) { const felt = new Mesh(new TorusGeometry(u * 0.52, u * 0.07, 8, 20), new MeshStandardMaterial({ color: '#22333b' })); felt.position.z = e * u * 0.62; capsule.add(felt); }
     capsule.visible = show;
     world.add(capsule);
+    // the streak behind it, as long as it is fast
+    trail = Array.from({ length: 14 }, (_, i) => {
+      const m = new Mesh(new SphereGeometry(u * 0.46 * (1 - i / 17), 12, 9), new MeshBasicMaterial({ color: '#ff7a55', transparent: true, opacity: 0.34 * (1 - i / 14), depthWrite: false }));
+      m.visible = false;
+      world.add(m);
+      return m;
+    });
   }
+
+  /** The sign above the place where the question ended. */
+  function ending(w: Way | null) {
+    if (sign) { sign.room.group.remove(sign.o); free(sign.o); sign = null; }
+    if (!w || w.at < w.stops.length) return;
+    const room = rooms.find((r) => r.id === (w.back ? w.stops[0] : w.stops[w.stops.length - 1]));
+    if (!room) return;
+    const h = room.spot.y * 0.42;
+    const o = new Mesh(new PlaneGeometry((h * 192) / 224, h), new MeshBasicMaterial({ map: verdict(w.end), transparent: true, toneMapped: false, depthTest: false }));
+    o.position.copy(room.spot);
+    o.renderOrder = 5;
+    o.scale.setScalar(0.001);
+    room.group.add(o);
+    sign = { o, room, since: still ? 99 : w.back ? -0.75 : -0.25 };
+  }
+  /** What a room needs to know about the question. */
+  const news = (r: Built): News => {
+    if (!current) return {};
+    const over = current.at >= current.stops.length;
+    return { helper: current.helper, end: over && r.id === current.stops[current.stops.length - 1] ? current.end : undefined };
+  };
 
   function way(w: Way | null, now = still) {
     current = w;
+    ending(w);
     if (w) intro = 2;
     if (!w) {
       show = false;
@@ -238,7 +318,14 @@ export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospi
 
   function draw(t: number) {
     frame = 0;
-    const dt = Math.min(0.05, (t - last) / 1000 || 0.016);
+    // real time, so that a slow device shows fewer pictures and not a slower question
+    const dt = Math.min(busyBefore ? 0.25 : 0.03, (t - last) / 1000 || 0.016);
+    if (busyBefore) {
+      slow += (dt * 1000 - slow) * 0.3;
+      count++;
+      if (((count > 8 && slow > 45) || (count > 2 && slow > 110)) && less < 2) { less++; count = 0; slow = 0; }
+    }
+    busyBefore = true;
     last = t;
     let busy = false;
     // the drawing opens up into rooms, one after the other
@@ -248,12 +335,17 @@ export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospi
       const k = still ? 1 : ease(clamp((age - 0.15 - i * 0.09) / 0.8));
       place(r, Math.max(0.002, k));
       if (k < 1) busy = true;
+      if (r.since >= 0 && r.since < 4) { r.since += dt; busy = true; }
+      r.act(Math.max(0, r.since), news(r));
       if (Math.abs(r.dimTo - r.dim) > 0.004) { r.dim += (r.dimTo - r.dim) * Math.min(1, dt * 7); busy = true; } else r.dim = r.dimTo;
       const soft = hovered && hovered !== r.id ? Math.max(r.dim, 0) : r.dim;
-      for (const { m, base } of r.mats) m.color.copy(base).lerp(GREY, soft * 0.62);
-      if (r.since >= 0 && r.since < 4) { r.since += dt; busy = true; }
-      if (r.since >= 0) r.act(r.since);
+      for (const m of r.mats) {
+        if (m.userData.dim) { m.userData.dim.value = soft; continue; }
+        m.color.copy(m.userData.base).lerp(NIGHT, soft * 0.5).multiplyScalar(1 - soft * 0.42);
+        m.emissiveIntensity = m.userData.glow * (1 - soft * 0.85);
+      }
     });
+    const before = where;
     // before anyone asks, one capsule goes round once, to show the way
     if (curve && intro < 2) {
       if (age > 1.2) {
@@ -265,31 +357,48 @@ export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospi
       }
       busy = true;
     } else if (show && Math.abs(target - where) > 0.0005) {
-      speed += (Math.min(1, Math.abs(target - where) * 9) - speed) * Math.min(1, dt * 10);
       where += (target - where) * Math.min(1, dt * 6.5);
       busy = true;
     } else if (show) where = target;
-    if (capsule && curve) {
+    if (capsule && curve && glow) {
       capsule.visible = show;
+      glow.intensity = show ? glow.userData.full : 0;
       const u = ((where % 1) + 1) % 1;
       capsule.position.copy(curve.getPointAt(u));
+      glow.position.copy(capsule.position);
       capsule.lookAt(capsule.position.clone().add(curve.getTangentAt(u)));
+      const pace = (where - before) / dt;
+      trail.forEach((m, i) => {
+        m.visible = show && Math.abs(pace) > 0.02;
+        if (m.visible) m.position.copy(curve!.getPointAt((((where - Math.sign(pace) * (i + 1) * Math.min(0.007, Math.abs(pace) * 0.022)) % 1) + 1) % 1));
+      });
+    }
+    if (sign) {
+      if (sign.since < 1) { sign.since += dt; busy = true; }
+      const t = clamp(sign.since / 0.45);
+      sign.o.scale.setScalar(Math.max(0.001, t >= 1 ? 1 : 1 + 2.7 * (t - 1) ** 3 + 1.7 * (t - 1) ** 2));
     }
     for (const a of ['x', 'y'] as const) {
-      const to = a === 'x' ? eye.tx : eye.ty;
+      // with a question on its way the view stays calm, so that every room can be seen whole
+      const to = (a === 'x' ? eye.tx : eye.ty) * (current ? 0.3 : 1);
       if (Math.abs(to - eye[a]) > 0.002) { eye[a] += (to - eye[a]) * Math.min(1, dt * 5); busy = true; }
     }
     // an off-centre view: the camera moves sideways while the front of the building stays where it is
     const D = far(), near = 10, k = near / D;
-    const cx = size.w / 2 + eye.x * size.w * 0.38, cy = eyeY() - eye.y * size.h * 0.16;
+    const cx = size.w / 2 + eye.x * size.w * 0.26, cy = eyeY() - eye.y * size.h * 0.16;
     camera.position.set(cx, cy, D);
     camera.projectionMatrix.makePerspective(-cx * k, (size.w - cx) * k, -cy * k, (-size.h - cy) * k, near, D * 3);
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    // too slow: fewer pixels while things move, then fewer new shadows; at rest it is always drawn in full
+    const ratio = busy && less > 0 ? Math.min(1, sharp) * (less > 1 ? 0.75 : 1) : sharp;
+    if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
+    renderer.shadowMap.autoUpdate = !busy || less < 2;
+    if (count % 6 === 0) renderer.shadowMap.needsUpdate = true;
     renderer.render(scene, camera);
-    if (busy) wake();
+    if (busy) wake(); else busyBefore = false;
   }
   // nothing is drawn while nothing moves
-  function wake() { if (!frame) frame = requestAnimationFrame(draw); }
+  function wake() { if (!frame && ready) frame = requestAnimationFrame(draw); }
 
   return {
     layout(l) {
@@ -298,193 +407,16 @@ export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospi
       build(l);
       wake();
     },
+    async prepare() {
+      await renderer.compileAsync(scene, camera);
+      if (gone) return;
+      ready = true;
+      last = performance.now();
+      wake();
+    },
     way: (w) => way(w),
     look(x, y) { if (!still) { eye.tx = x; eye.ty = y; wake(); } },
     hover(id) { hovered = id; const r = rooms.find((x) => x.id === id); if (r && !still && (r.since < 0 || r.since > 1.6)) { r.since = 0; wake(); } },
-    dispose() { cancelAnimationFrame(frame); frame = -1; free(world); renderer.dispose(); },
+    dispose() { gone = true; ready = false; cancelAnimationFrame(frame); frame = -1; free(world); env.dispose(); renderer.dispose(); },
   };
-}
-
-interface Kit {
-  /** A tenth of the height of the room. */
-  u: number;
-  w: number;
-  d: number;
-  color: string;
-  mat: (color: string, more?: object) => MeshLambertMaterial;
-  add: (g: BufferGeometry, m: MeshLambertMaterial, x: number, y: number, z: number, parent?: Object3D) => Mesh;
-  g: Group;
-}
-
-/** What is in the room, and how it moves in the seconds after the question arrives. */
-function furnish(id: string, k: Kit): (s: number) => void {
-  const { u, w, d, mat, add, g, color } = k;
-  const box = (x: number, y: number, z: number) => new BoxGeometry(x * u, y * u, z * u);
-  const white = mat('#ffffff'), wood = mat('#d9b78c'), dark = mat('#29414b'), steel = mat('#9fb2b8');
-  const pulse = (s: number, at = 0, len = 0.7) => Math.sin(clamp((s - at) / len) * Math.PI);
-  const X = w / 2 / u;
-  const Z = -d / u;
-  const person = (x: number, z: number, coat: string, skin: string, hair: string) => {
-    const p = new Group();
-    p.position.set(x * u, 0, z * u);
-    add(new CapsuleGeometry(0.72 * u, 1.9 * u, 6, 14), mat(coat), 0, 1.75 * u, 0, p);
-    add(new SphereGeometry(0.62 * u, 18, 14), mat(skin), 0, 4.05 * u, 0, p);
-    const h = add(new SphereGeometry(0.66 * u, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.45), mat(hair), 0, 4.12 * u, -0.06 * u, p);
-    h.rotation.x = -0.25;
-    g.add(p);
-    return p;
-  };
-  const desk = (x: number, z: number, len: number, deep = 1.8) => {
-    add(box(len, 0.28, deep), wood, x * u, 2.1 * u, z * u);
-    for (const s of [-1, 1]) add(box(0.25, 2, deep * 0.9), white, (x + s * (len / 2 - 0.3)) * u, u, z * u);
-  };
-  const screen = (x: number, y: number, z: number, wide: number, high: number, light: string) => {
-    add(box(wide, high, 0.2), dark, x * u, y * u, z * u);
-    const m = mat(light, { emissive: light, emissiveIntensity: 0.35 });
-    add(new PlaneGeometry((wide - 0.3) * u, (high - 0.3) * u), m, x * u, y * u, (z + 0.13) * u);
-    return m;
-  };
-
-  switch (id) {
-    case 'people': {
-      const who = [person(-X * 0.62, Z * 0.42, '#ffffff', '#8a5a3c', '#2a1c16'), person(-X * 0.24, Z * 0.34, '#3f8fd2', '#e9b994', '#7a4a24'), person(X * 0.66, Z * 0.45, '#e3a52c', '#c98d64', '#33231b')];
-      desk(X * 0.22, Z * 0.3, X * 0.55);
-      const lit = screen(X * 0.22, 3.2, Z * 0.32, 2.6, 1.7, '#8ad1ff');
-      return (s) => {
-        who.forEach((p, i) => { p.position.y = pulse(s, i * 0.14, 0.45) * u * 0.8; });
-        lit.emissiveIntensity = 0.35 + pulse(s, 0.2, 1) * 0.6;
-      };
-    }
-    case 'door': {
-      // a doorway in a screen across the room; the doors slide apart
-      const z = Z * 0.5;
-      for (const s of [-1, 1]) add(box(X - 2.5, 5.6, 0.35), mat('#dfe9ea'), s * (X / 2 + 1.25) * u, 2.8 * u, z * u);
-      add(box(5.8, 0.6, 0.6), dark, 0, 5.8 * u, z * u);
-      const glass = mat('#9ad0d8', { transparent: true, opacity: 0.75 });
-      const doors = [-1, 1].map((s) => add(box(2.45, 5.4, 0.18), glass, s * 1.25 * u, 2.7 * u, z * u));
-      const lamp = mat('#ffcf4a', { emissive: '#ffcf4a', emissiveIntensity: 0.5 });
-      add(new SphereGeometry(0.32 * u, 14, 10), lamp, 0, 5.8 * u, (z + 0.35) * u);
-      person(X * 0.6, Z * 0.26, '#24444f', '#d9a27c', '#1d1613');
-      add(box(1.1, 2.6, 0.6), steel, -X * 0.52 * u, 1.3 * u, Z * 0.26 * u);
-      screen(-X * 0.52, 3, Z * 0.26, 1.5, 1.1, '#b7f0d8');
-      return (s) => {
-        const o = ease(clamp((s - 0.1) / 0.5)) * (1 - ease(clamp((s - 2.4) / 0.8)));
-        doors.forEach((m, i) => { m.position.x = (i ? 1 : -1) * (1.25 + o * 2.1) * u; });
-        lamp.emissiveIntensity = 0.5 + o * 0.5;
-      };
-    }
-    case 'router': {
-      // a signpost whose arms turn until one points the way
-      const post = new Group();
-      post.position.set(0, 0, Z * 0.36 * u);
-      g.add(post);
-      add(new CylinderGeometry(0.2 * u, 0.2 * u, 5.4 * u, 12), dark, 0, 2.7 * u, 0, post);
-      add(new CylinderGeometry(1.2 * u, 1.4 * u, 0.4 * u, 24), steel, 0, 0.2 * u, 0, post);
-      const arms = [[1, 4.9, '#c98a12'], [-1, 3.9, '#2f6cc4'], [1, 2.9, '#d5573b']].map(([s, y, c]) => {
-        const a = new Group();
-        a.position.y = (y as number) * u;
-        const m = mat(c as string);
-        add(box(3.2, 0.78, 0.22), m, (s as number) * 1.5 * u, 0, 0.2 * u, a);
-        const tip = add(new ConeGeometry(0.56 * u, 0.8 * u, 4), m, (s as number) * 3.4 * u, 0, 0.2 * u, a);
-        tip.rotation.z = -(s as number) * Math.PI / 2;
-        tip.scale.z = 0.3;
-        post.add(a);
-        return a;
-      });
-      desk(-X * 0.64, Z * 0.36, X * 0.42);
-      screen(-X * 0.64, 3.2, Z * 0.38, 2.4, 1.6, '#a9ecdf');
-      person(X * 0.68, Z * 0.42, '#0e8580', '#7a4c31', '#15100e');
-      return (s) => { const t = ease(clamp(s / 1.5)); arms.forEach((a, i) => { a.rotation.y = (i % 2 ? -1 : 1) * t * Math.PI * 2 * (s < 90 ? 1 : 0); }); };
-    }
-    case 'work': {
-      // five specialists, each with its own desk and colour
-      const step = (X * 1.7) / 5;
-      const cubes = ['#2f6cc4', '#d5573b', '#2f7f52', '#8b4a92', '#0e8580'].map((c, i) => {
-        const x = -X * 0.85 + step * (i + 0.5);
-        const z = Z * (i % 2 ? 0.58 : 0.32);
-        add(box(step * 0.74, 1.9, 1.5), white, x * u, 0.95 * u, z * u);
-        add(box(step * 0.8, 0.22, 1.7), wood, x * u, 2 * u, z * u);
-        const shape = [new BoxGeometry(1.2 * u, 1.2 * u, 1.2 * u), new CylinderGeometry(0.7 * u, 0.7 * u, 1.2 * u, 20), new ConeGeometry(0.8 * u, 1.4 * u, 4), new SphereGeometry(0.72 * u, 18, 14), new TorusGeometry(0.55 * u, 0.24 * u, 10, 20)][i];
-        return add(shape, mat(c), x * u, 2.85 * u, z * u);
-      });
-      return (s) => cubes.forEach((c, i) => { const p = pulse(s, i * 0.13, 0.6); c.position.y = (2.85 + p * 1.1) * u; c.rotation.y = 0.5 + ease(clamp((s - i * 0.13) / 0.9)) * Math.PI; });
-    }
-    case 'data': {
-      // shelves of rules on the left, a machine in the middle, the AI on the right
-      add(box(X * 0.72, 5.8, 0.25), wood, -X * 0.58 * u, 2.9 * u, (Z * 0.86) * u);
-      const tint = ['#2f6cc4', '#d5573b', '#c98a12', '#2f7f52', '#8b4a92', '#e9eef0'];
-      const inks = tint.map((c) => mat(c));
-      for (let row = 0; row < 3; row++) {
-        add(box(X * 0.72, 0.18, 1.2), wood, -X * 0.58 * u, (0.4 + row * 1.85) * u, (Z * 0.86 + 0.6) * u);
-        const n = Math.floor((X * 0.68) / 0.42);
-        for (let i = 0; i < n; i++) {
-          const h = 1.05 + ((i * 7 + row * 3) % 5) * 0.09;
-          add(box(0.34, h, 0.9), inks[(i * 5 + row * 2) % 6], (-X * 0.58 - X * 0.33 + i * 0.42) * u, (0.5 + row * 1.85 + h / 2) * u, (Z * 0.86 + 0.62) * u);
-        }
-      }
-      const lamps: MeshLambertMaterial[] = [];
-      for (const s of [0, 1]) {
-        add(box(1.7, 5, 1.6), dark, (0.1 + s * 1.95) * u, 2.5 * u, Z * 0.62 * u);
-        for (let i = 0; i < 5; i++) { const m = mat('#7df0c0', { emissive: '#7df0c0', emissiveIntensity: 0.3 }); lamps.push(m); add(box(1.15, 0.2, 0.06), m, (0.1 + s * 1.95) * u, (1 + i * 0.8) * u, (Z * 0.62 + 0.83) * u); }
-      }
-      add(new CylinderGeometry(0.9 * u, 1.15 * u, 1.6 * u, 24), white, X * 0.66 * u, 0.8 * u, Z * 0.4 * u);
-      const mind = mat('#b79bff', { emissive: '#8a63ff', emissiveIntensity: 0.4 });
-      const ball = add(new SphereGeometry(1.15 * u, 28, 20), mind, X * 0.66 * u, 3 * u, Z * 0.4 * u);
-      const ring = add(new TorusGeometry(1.6 * u, 0.09 * u, 8, 40), white, X * 0.66 * u, 3 * u, Z * 0.4 * u);
-      ring.rotation.x = 1.25;
-      return (s) => {
-        lamps.forEach((m, i) => { m.emissiveIntensity = 0.3 + (s < 1.6 ? Math.max(0, Math.sin(s * 14 + i * 1.7)) * 0.7 : 0); });
-        ball.scale.setScalar(1 + pulse(s, 0.25, 0.9) * 0.16);
-        mind.emissiveIntensity = 0.4 + pulse(s, 0.25, 1.2) * 0.5;
-        ring.rotation.z = ease(clamp(s / 1.8)) * 4;
-      };
-    }
-    case 'safety': {
-      // the answer lies on a table; a scanner goes over it, then a person looks
-      desk(-X * 0.12, Z * 0.36, X * 1.05, 2.6);
-      const page = add(box(2, 0.08, 1.7), white, -X * 0.12 * u, 2.3 * u, Z * 0.36 * u);
-      for (let i = 0; i < 3; i++) add(box(1.4, 0.04, 0.14), steel, -X * 0.12 * u, 2.37 * u, (Z * 0.36 - 0.45 + i * 0.42) * u);
-      const beam = mat('#6fe3a5', { emissive: '#3fd48a', emissiveIntensity: 0.45 });
-      const gate = new Group();
-      gate.position.z = Z * 0.36 * u;
-      g.add(gate);
-      for (const s of [-1, 1]) add(box(0.25, 2.3, 0.5), dark, s * 1.3 * u, 3.4 * u, 0, gate);
-      add(box(2.85, 0.35, 0.5), beam, 0, 4.6 * u, 0, gate);
-      person(X * 0.68, Z * 0.4, '#ffffff', '#e2ae88', '#8d8d8d');
-      const board = mat('#2f9d62', { emissive: '#2f9d62', emissiveIntensity: 0.15 });
-      add(new CylinderGeometry(1.15 * u, 1.15 * u, 0.25 * u, 28), board, -X * 0.7 * u, 5 * u, (Z + 0.3) * u).rotation.x = Math.PI / 2;
-      const tick = new Group();
-      tick.position.set(-X * 0.7 * u, 4.95 * u, (Z + 0.55) * u);
-      g.add(tick);
-      add(box(0.28, 0.8, 0.12), white, -0.36 * u, -0.14 * u, 0, tick).rotation.z = 0.75;
-      add(box(0.28, 1.45, 0.12), white, 0.22 * u, 0.1 * u, 0, tick).rotation.z = -0.65;
-      return (s) => {
-        const t = clamp(s / 1.5);
-        gate.position.x = (-X * 0.12 - Math.cos(t * Math.PI * 2) * X * 0.36) * u;
-        beam.emissiveIntensity = 0.45 + pulse(s, 0, 1.5) * 0.5;
-        page.position.y = 2.3 * u;
-        tick.scale.setScalar(1 + pulse(s, 1.3, 0.5) * 0.35);
-      };
-    }
-    default: {
-      // the back room: a report card on the wall, and desks for the exam
-      const boardW = Math.min(X * 0.6, 12);
-      add(box(boardW, 5.6, 0.25), dark, 0, 4.9 * u, (Z + 0.25) * u);
-      const bars = [0.5, 0.62, 0.55, 0.78, 0.72, 0.9].map((h, i) => {
-        const b = add(new BoxGeometry(boardW * 0.09 * u, 4.4 * h * u, 0.12 * u), mat(i === 2 ? '#ffb45e' : '#7fe0b0'), (-boardW * 0.36 + i * boardW * 0.145) * u, 0, (Z + 0.45) * u);
-        return { b, h: 4.4 * h };
-      });
-      const spread = Math.min(X * 0.8, 26);
-      for (const s of [-1, 1]) {
-        desk(s * spread * 0.52, Z * 0.4, 4.4);
-        desk(s * spread * 0.86, Z * 0.4, 4.4);
-        add(box(1.4, 0.08, 1.1), white, s * spread * 0.52 * u, 2.3 * u, Z * 0.4 * u);
-        add(box(1.4, 0.08, 1.1), mat(color), s * spread * 0.86 * u, 2.3 * u, Z * 0.4 * u);
-        person(s * spread * 0.68, Z * 0.52, s < 0 ? '#5a6c7c' : '#d5573b', s < 0 ? '#c98d64' : '#8a5a3c', '#2a1c16');
-      }
-      const act = (s: number) => bars.forEach(({ b, h }, i) => { const t = 0.25 + 0.75 * ease(clamp((s - i * 0.1) / 0.7)); b.scale.y = t; b.position.y = (2.5 + (h * t) / 2) * u; });
-      act(99);
-      return act;
-    }
-  }
 }

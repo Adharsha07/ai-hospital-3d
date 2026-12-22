@@ -1,0 +1,257 @@
+import {
+  BoxGeometry, BufferAttribute, CanvasTexture, CapsuleGeometry, Color, CylinderGeometry, Group, LatheGeometry, Mesh, MeshStandardMaterial, SphereGeometry, SRGBColorSpace,
+  TorusGeometry, Vector2, type BufferGeometry, type MeshStandardMaterialParameters, type Object3D, type Texture,
+} from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+/** The workshop: materials, furniture, people and robots, all measured in tenths of the height of the room. */
+export type Mat = MeshStandardMaterial;
+
+/** Draw a small picture for a surface. */
+export function picture(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void): Texture {
+  const el = document.createElement('canvas');
+  el.width = w; el.height = h;
+  draw(el.getContext('2d')!);
+  const t = new CanvasTexture(el);
+  t.colorSpace = SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+/** Light collects in the middle of a surface and corners stay darker; `sides` are top, right, bottom and left. */
+export function corners(c: CanvasRenderingContext2D, sides: [number, number, number, number], reach = 0.3) {
+  const { width: w, height: h } = c.canvas;
+  const at = [[0, 0, 0, h * reach], [w, 0, w - w * reach, 0], [0, h, 0, h - h * reach], [0, 0, w * reach, 0]];
+  sides.forEach((dark, i) => {
+    if (!dark) return;
+    const g = c.createLinearGradient(...(at[i] as [number, number, number, number]));
+    g.addColorStop(0, `rgba(18,40,50,${dark})`);
+    g.addColorStop(0.35, `rgba(18,40,50,${dark * 0.38})`);
+    g.addColorStop(1, 'rgba(18,40,50,0)');
+    c.fillStyle = g;
+    c.fillRect(0, 0, w, h);
+  });
+}
+
+/** The colour of a room with the lights off. */
+export const NIGHT = new Color('#8fa3ad');
+
+export interface Person { p: Group; arms: [Group, Group]; head: Group }
+interface Looks { skin: string; hair: string; top: string; legs?: string; coat?: boolean; style?: 'short' | 'bun' | 'long' | 'scarf' | 'cap'; steth?: boolean; turn?: number }
+
+export function kit(g: Group, u: number, mats: Mat[]) {
+  const cache = new Map<string, Mat>();
+  /** The same colour is the same material, unless it has a life of its own (`more`). */
+  const mat = (color: string, more?: MeshStandardMaterialParameters): Mat => {
+    const known = !more && cache.get(color);
+    if (known) return known;
+    const m = new MeshStandardMaterial({ color, roughness: 0.62, metalness: 0, ...more });
+    m.userData.base = new Color(color);
+    m.userData.glow = more?.emissiveIntensity ?? 0;
+    mats.push(m);
+    if (!more) { cache.set(color, m); matt.add(m); }
+    return m;
+  };
+  /**
+   * Everything matt in the room is drawn with this one material: the colour is in the shape itself. That saves a phone
+   * most of the work. The room can still go dark, with `dim`.
+   */
+  const plain = new MeshStandardMaterial({ vertexColors: true, roughness: 0.62 });
+  const dim = { value: 0 };
+  plain.userData.dim = dim;
+  plain.onBeforeCompile = (s) => {
+    s.uniforms.dim = dim;
+    s.uniforms.night = { value: NIGHT };
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float dim; uniform vec3 night;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, night, dim * 0.5) * (1.0 - dim * 0.42);');
+  };
+  mats.push(plain);
+  const matt = new Set<Mat>();
+  const light = (color: string, glow = 0.6) => mat(color, { emissive: color, emissiveIntensity: glow, roughness: 0.4 });
+  const add = (geo: BufferGeometry, m: Mat, x: number, y: number, z: number, parent: Object3D = g) => {
+    const o = new Mesh(geo, m);
+    o.position.set(x * u, y * u, z * u);
+    o.castShadow = o.receiveShadow = true;
+    parent.add(o);
+    return o;
+  };
+  /** Something that moves by itself stays its own mesh; everything else is joined into a few. */
+  const live = <T extends Object3D>(o: T): T => { o.userData.live = true; return o; };
+  const box = (x: number, y: number, z: number, r = 0.09) => {
+    const least = Math.min(x, y, z);
+    return least < 0.28 ? new BoxGeometry(x * u, y * u, z * u) : new RoundedBoxGeometry(x * u, y * u, z * u, 2, Math.min(r, least * 0.45) * u);
+  };
+  const ball = (r: number, detail = 20) => new SphereGeometry(r * u, detail, Math.round(detail * 0.7));
+  const pole = (top: number, bottom: number, h: number, n = 20) => new CylinderGeometry(top * u, bottom * u, h * u, n);
+  const pill = (r: number, h: number) => new CapsuleGeometry(r * u, h * u, 5, 12);
+  const ring = (r: number, thick: number, arc = Math.PI * 2, n = 32) => new TorusGeometry(r * u, thick * u, 8, n, arc);
+  const turned = (line: [number, number][], n = 24) => new LatheGeometry(line.map(([r, y]) => new Vector2(r * u, y * u)), n);
+  const group = (x: number, y: number, z: number, parent: Object3D = g) => { const o = new Group(); o.position.set(x * u, y * u, z * u); parent.add(o); return o; };
+
+  function person(x: number, z: number, l: Looks): Person {
+    const p = group(x, 0, z);
+    p.rotation.y = l.turn ?? 0;
+    const skin = mat(l.skin), top = mat(l.top), legs = mat(l.legs ?? '#33495a'), hair = mat(l.hair), dark = mat('#22333b');
+    for (const s of [-1, 1]) {
+      add(pill(0.27, 1.05), legs, s * 0.31, 0.95, 0, p);
+      add(box(0.46, 0.3, 0.78, 0.14), dark, s * 0.32, 0.16, 0.12, p);
+    }
+    const body = add(turned(l.coat ? [[0, 0.95], [0.86, 0.95], [0.8, 1.6], [0.68, 2.3], [0.74, 2.85], [0.62, 3.2], [0.3, 3.4], [0, 3.42]] : [[0, 1.4], [0.6, 1.4], [0.62, 1.9], [0.6, 2.3], [0.72, 2.85], [0.6, 3.2], [0.3, 3.4], [0, 3.42]]), top, 0, 0, 0, p);
+    body.scale.z = 0.74;
+    if (l.coat) {
+      // the shirt under an open coat
+      const shirt = add(box(0.34, 1.0, 0.1), mat('#7db7d8'), 0, 2.72, 0.5, p);
+      shirt.rotation.x = -0.05;
+    }
+    if (l.steth) {
+      const s = add(ring(0.34, 0.055, Math.PI), dark, 0, 2.92, 0.5, p);
+      s.rotation.set(-0.12, 0, Math.PI);
+      add(ball(0.12, 10), mat('#c9d6da'), 0, 2.5, 0.6, p);
+    }
+    add(pole(0.2, 0.22, 0.4, 12), skin, 0, 3.5, 0, p);
+    const head = group(0, 4.1, 0, p);
+    add(ball(0.6, 24), skin, 0, 0, 0, head).scale.set(0.96, 1.06, 0.96);
+    for (const s of [-1, 1]) {
+      add(ball(0.085, 10), dark, s * 0.21, 0.04, 0.555, head);
+      if (l.style !== 'scarf' && l.style !== 'long') add(ball(0.13, 10), skin, s * 0.58, -0.02, 0, head);
+    }
+    const smile = add(ring(0.17, 0.035, Math.PI * 0.8, 12), mat('#8c3f33'), 0, -0.14, 0.56, head);
+    smile.rotation.z = Math.PI * 1.1;
+    const cap = (r: number, part: number, tilt: number, m = hair) => {
+      const h = add(new SphereGeometry(r * u, 24, 14, 0, Math.PI * 2, 0, Math.PI * part), m, 0, 0.05, -0.04, head);
+      h.rotation.x = tilt;
+      return h;
+    };
+    if (l.style === 'scarf') {
+      cap(0.69, 0.62, -0.75);
+      add(turned([[0.5, 0], [0.62, -0.4], [0.7, -0.75], [0, -0.8]]), hair, 0, -0.25, -0.02, head).scale.z = 0.8;
+    } else if (l.style === 'cap') {
+      cap(0.66, 0.42, -0.1);
+      add(pole(0.5, 0.5, 0.07), hair, 0, 0.22, 0.36, head).scale.set(1, 1, 0.9);
+      add(box(0.3, 0.2, 0.08), mat('#ffcf4a'), 0, 0.42, 0.58, head);
+    } else {
+      cap(0.655, 0.5, -0.55);
+      if (l.style === 'bun') add(ball(0.3, 14), hair, 0, 0.62, -0.35, head);
+      if (l.style === 'long') add(box(1.16, 1.25, 0.5, 0.22), hair, 0, -0.32, -0.36, head);
+    }
+    const arms = [-1, 1].map((s) => {
+      const a = group(s * 0.68, 3.02, 0, p);
+      a.rotation.z = s * 0.16;
+      add(pill(0.2, 0.95), top, 0, -0.6, 0, a);
+      add(ball(0.2, 12), skin, 0, -1.32, 0, a);
+      return a;
+    }) as [Group, Group];
+    return { p, arms, head };
+  }
+
+  /** The AI at work is always a small robot, so that it is never mistaken for a person. */
+  function robot(x: number, z: number, color: string, size = 1, y = 0): Person & { face: Mat } {
+    const p = group(x, y, z);
+    p.scale.setScalar(size);
+    const shell = mat('#f4f8f9'), tint = mat(color), dark = mat('#1d3039');
+    const face = light('#7df3ff', 0.9);
+    add(pole(0.62, 0.78, 0.35), tint, 0, 0.18, 0, p);
+    add(pole(0.2, 0.2, 0.4, 12), dark, 0, 0.5, 0, p);
+    add(turned([[0, 0.65], [0.62, 0.65], [0.86, 1.1], [0.88, 1.7], [0.66, 2.15], [0, 2.25]]), shell, 0, 0, 0, p);
+    add(turned([[0.875, 1.2], [0.9, 1.42], [0.895, 1.62]]), tint, 0, 0, 0, p);
+    const head = group(0, 2.95, 0, p);
+    add(box(1.7, 1.25, 1.2, 0.42), shell, 0, 0, 0, head);
+    add(box(1.36, 0.82, 0.2, 0.09), dark, 0, 0, 0.55, head);
+    for (const s of [-1, 1]) {
+      add(ball(0.15, 12), face, s * 0.32, 0.03, 0.63, head).scale.z = 0.5;
+      add(pole(0.2, 0.2, 0.2, 14), tint, s * 0.9, 0, 0, head).rotation.z = Math.PI / 2;
+    }
+    add(pole(0.05, 0.05, 0.45, 8), dark, 0, 0.8, 0, head);
+    add(ball(0.15, 12), tint, 0, 1.08, 0, head);
+    const arms = [-1, 1].map((s) => {
+      const a = group(s * 0.92, 1.8, 0, p);
+      a.rotation.z = s * 0.25;
+      add(pill(0.16, 0.65), shell, 0, -0.42, 0, a);
+      add(ball(0.22, 12), tint, 0, -0.95, 0, a);
+      return a;
+    }) as [Group, Group];
+    return { p, arms, head, face };
+  }
+
+  function desk(x: number, z: number, len: number, deep = 1.8, high = 2.1) {
+    add(box(len, 0.22, deep), mat('#dcb98c'), x, high, z);
+    for (const s of [-1, 1]) add(box(0.2, high - 0.1, deep * 0.86), mat('#ffffff'), x + s * (len / 2 - 0.25), (high - 0.1) / 2, z);
+    add(box(len - 0.6, (high - 0.1) * 0.5, 0.12), mat('#eef4f4'), x, high * 0.68, z - deep * 0.3);
+  }
+  function screen(x: number, y: number, z: number, wide: number, high: number, color: string, turn = 0) {
+    const s = group(x, y, z);
+    s.rotation.y = turn;
+    add(box(wide, high, 0.16, 0.07), mat('#22333b'), 0, 0, 0, s);
+    const m = light(color, 0.45);
+    add(box(wide - 0.26, high - 0.26, 0.05), m, 0, 0, 0.09, s);
+    for (let i = 0; i < 3; i++) add(box((wide - 0.8) * [1, 0.7, 0.45][i], 0.1, 0.03), mat('#2b5866'), -(wide - 0.8) * (1 - [1, 0.7, 0.45][i]) / 2, high * 0.22 - i * high * 0.22, 0.13, s);
+    add(box(0.25, 0.5, 0.12), mat('#7e949c'), 0, -high / 2 - 0.2, -0.05, s);
+    add(box(1, 0.09, 0.6), mat('#7e949c'), 0, -high / 2 - 0.42, 0, s);
+    return m;
+  }
+  function plant(x: number, z: number, size = 1) {
+    const p = group(x, 0, z);
+    p.scale.setScalar(size);
+    add(turned([[0, 0], [0.5, 0], [0.72, 1.15], [0.6, 1.15], [0.55, 0.95], [0, 0.95]]), mat('#f0f3f1'), 0, 0, 0, p);
+    const greens = [mat('#3f8f5b'), mat('#57a86f')];
+    for (let i = 0; i < 9; i++) {
+      const a = i * 2.4, up = 0.25 + (i % 3) * 0.24;
+      const leaf = group(0, 1, 0, p);
+      leaf.rotation.set(0, a, 0);
+      const blade = add(ball(0.5, 12), greens[i % 2], Math.sin(up) * 1.05, Math.cos(up) * 1.2, 0, leaf);
+      blade.scale.set(0.34, 1.75, 0.13);
+      blade.rotation.z = -up;
+    }
+  }
+  /** A window: the sky, with the town outside. */
+  function windowAt(x: number, y: number, z: number, w: number, h: number) {
+    const sky = picture(256, Math.round((256 * h) / w), (c) => {
+      const { width: W, height: H } = c.canvas;
+      const s = c.createLinearGradient(0, 0, 0, H);
+      s.addColorStop(0, '#8fd0f2'); s.addColorStop(1, '#e8f7fb');
+      c.fillStyle = s; c.fillRect(0, 0, W, H);
+      c.fillStyle = '#ffffff';
+      for (const [a, b, r] of [[0.25, 0.3, 0.09], [0.33, 0.26, 0.12], [0.42, 0.31, 0.08], [0.78, 0.2, 0.07], [0.85, 0.22, 0.05]]) { c.beginPath(); c.arc(a * W, b * H, r * W * 0.8, 0, 7); c.fill(); }
+      c.fillStyle = '#a9c9d6';
+      for (let i = 0; i < 9; i++) c.fillRect((i * W) / 9, H * (0.55 + ((i * 7) % 5) * 0.06), W / 9 - 3, H);
+      c.fillStyle = '#7fbb8c'; c.beginPath(); c.ellipse(W * 0.3, H * 1.05, W * 0.5, H * 0.25, 0, 0, 7); c.ellipse(W * 0.85, H * 1.08, W * 0.4, H * 0.26, 0, 0, 7); c.fill();
+    });
+    add(box(w + 0.5, h + 0.5, 0.24), mat('#ffffff'), x, y, z);
+    add(new BoxGeometry(w * u, h * u, 0.06 * u), mat('#ffffff', { map: sky, emissiveMap: sky, emissive: '#ffffff', emissiveIntensity: 0.5 }), x, y, z + 0.12).receiveShadow = false;
+    add(box(0.14, h, 0.13), mat('#ffffff'), x, y, z + 0.18);
+    add(box(w + 0.9, 0.18, 0.7), mat('#ffffff'), x, y - h / 2 - 0.2, z + 0.25);
+  }
+  /** Join what never moves, so that a whole room is drawn in a few strokes. */
+  function join(o: Object3D) {
+    const by = new Map<Mat, Mesh[]>();
+    for (const c of [...o.children]) {
+      const m = c as Mesh;
+      const kind = matt.has(m.material as Mat) ? plain : (m.material as Mat);
+      if (m.isMesh && !m.userData.live) by.set(kind, [...(by.get(kind) ?? []), m]);
+      else if (!m.isMesh) join(c);
+    }
+    by.forEach((list, m) => {
+      if (list.length < 2 && m !== plain) return;
+      const geos = list.map((x) => {
+        x.updateMatrix();
+        const q = x.geometry.index ? x.geometry.toNonIndexed() : x.geometry;
+        if (!m.map) q.deleteAttribute('uv');
+        if (m === plain) {
+          const n = q.getAttribute('position').count, c = (x.material as Mat).color, rgb = new Float32Array(n * 3);
+          for (let i = 0; i < n; i++) c.toArray(rgb, i * 3);
+          q.setAttribute('color', new BufferAttribute(rgb, 3));
+        }
+        return q.applyMatrix4(x.matrix);
+      });
+      const one = new Mesh(mergeGeometries(geos), m);
+      one.castShadow = list.some((x) => x.castShadow);
+      one.receiveShadow = true;
+      list.forEach((x) => { o.remove(x); x.geometry.dispose(); });
+      geos.forEach((q) => q.dispose());
+      o.add(one);
+    });
+  }
+  return { u, g, mat, light, add, live, box, ball, pole, pill, ring, turned, group, person, robot, desk, screen, plant, windowAt, join };
+}
+export type Kit = ReturnType<typeof kit>;

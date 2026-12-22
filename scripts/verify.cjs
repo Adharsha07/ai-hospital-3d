@@ -167,6 +167,12 @@ async function threeD() {
   ok('3D: a question moves through the building', b !== (await shot(page)));
   const fit = await page.evaluate(() => { const c = document.querySelector('.hosp canvas').getBoundingClientRect(), h = document.querySelector('.hosp').getBoundingClientRect(); return Math.abs(c.width - h.width) + Math.abs(c.height - h.height); });
   ok('3D: the picture lies exactly on the rooms', fit < 1, `${fit}`);
+  await page.locator('.ask-form .presets button', { hasText: 'Not allowed' }).click();
+  await page.waitForSelector('.room.end-stop');
+  await page.waitForTimeout(6500);
+  const shut = await shot(page);
+  await page.waitForTimeout(700);
+  ok('3D: after a question has ended, nothing moves by itself', shut === (await shot(page)));
   await page.locator('.hosp .room').nth(3).click();
   await page.waitForSelector('.tour .room-view .hosp.is-3d');
   ok('3D: a room opens its segment, with the room on top', page.url().endsWith('tour/work'));
@@ -419,7 +425,8 @@ async function phone() {
   const alone = todo.filter(([name]) => name === 'threeD');
   const go = (list) => Promise.all(list.map(([name, part]) => part().catch((e) => ok(`the part “${name}” runs to its end`, false, e.message.split('\n')[0]))));
   await go(alone);
-  await go(todo.filter((x) => !alone.includes(x)));
+  const rest = todo.filter((x) => !alone.includes(x));
+  for (let i = 0; i < rest.length; i += 2) await go(rest.slice(i, i + 2));
 
   const base = new URL(BASE).pathname;
   ok('no console or page errors', errors.length === 0, errors.slice(0, 3).join(' | '));

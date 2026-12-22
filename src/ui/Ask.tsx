@@ -37,7 +37,7 @@ function Picture({ segments, trip, at, go }: { segments: Segment[]; trip: Trip |
     return () => window.clearTimeout(t);
   }, [into, reduced, go]);
   const arrived = !!trip && at >= trip.stops.length;
-  const way = trip ? { stops: trip.stops.map((s) => s.segment), at, back: trip.end === 'answer' } : null;
+  const way = trip ? { stops: trip.stops.map((s) => s.segment), at, back: trip.end === 'answer', end: trip.end, helper: trip.helper } : null;
   return (
     <Hospital segments={segments} way={way} zoom={reduced ? null : into}>
       {segments.map((s, i) => {

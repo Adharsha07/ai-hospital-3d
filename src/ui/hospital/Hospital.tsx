@@ -45,6 +45,7 @@ export function Hospital({ segments, way, zoom, children }: { segments: Segment[
     import('./scene').then(({ createHospital }) => {
       if (!live) return;
       const s = createHospital(canvas.current!, still);
+      let known = '';
       const measure = () => {
         const at = el.getBoundingClientRect();
         const k = el.offsetWidth / at.width || 1;
@@ -53,7 +54,14 @@ export function Hospital({ segments, way, zoom, children }: { segments: Segment[
           const sign = r.querySelector<HTMLElement>('.sign')?.offsetHeight ?? 0;
           return { id: r.dataset.room!, x: (a.left - at.left) * k, y: (a.top - at.top) * k, w: a.width * k, h: a.height * k - sign };
         });
-        s.layout({ width: el.offsetWidth, height: el.offsetHeight, rooms });
+        const l = { width: el.offsetWidth, height: el.offsetHeight, rooms };
+        // building takes a moment, so only when a size really changed
+        const now = JSON.stringify(l, (_, v) => (typeof v === 'number' ? Math.round(v) : v));
+        if (now === known) return;
+        known = now;
+        performance.mark('hospital');
+        s.layout(l);
+        performance.measure('hospital-build', 'hospital');
       };
       measure();
       s.way(latest.current);
@@ -61,13 +69,13 @@ export function Hospital({ segments, way, zoom, children }: { segments: Segment[
       const watch = new ResizeObserver(measure);
       watch.observe(el);
       const unfollow = follow(el, s.look);
-      setOn(true);
       stop = () => { watch.disconnect(); unfollow(); s.dispose(); scene.current = null; };
+      return s.prepare().then(() => { if (live) setOn(true); });
     }).catch(() => { /* no 3D on this device: the flat building stays */ });
     return () => { live = false; stop(); };
   }, [still]);
 
-  const key = way ? `${way.stops.join()}|${way.at}|${way.back}` : '';
+  const key = way ? `${way.stops.join()}|${way.at}|${way.back}|${way.helper}` : '';
   useEffect(() => { scene.current?.way(latest.current); }, [key]);
 
   useLayoutEffect(() => {
