@@ -1,1 +1,30 @@
-# ai-hospital-3d
+# Inside an AI Hospital
+
+**Open it:** https://adharsha07.github.io/ai-hospital-3d/
+
+![The hospital in 3D](public/og.png)
+
+How an AI system works, shown as a hospital in 3D. Type a question and follow it as a capsule through a pneumatic tube, room by room: who asks, the front door, the router, the specialists, the data and AI models, the safety checks, and the back room where the AI is marked. Every room, box, step and term is explained twice: in plain words and in technical terms.
+
+It grew out of the hospital example of the [AI Architecture Explorer](https://adharsha07.github.io/Adharsha07/), which shows this system and three others as flat maps.
+
+All data is fictional and everything runs in your browser. No AI service is contacted.
+
+## Run it
+
+```bash
+npm install
+npm run dev
+npm test                 # unit tests
+npm run build            # type check and build into dist/
+node scripts/verify.cjs http://localhost:4173/   # browser checks against `npm run preview` (needs Playwright)
+```
+
+## How the 3D works
+
+- `src/ui/hospital/scene.ts` draws the building with three.js. One unit is one CSS pixel, and the front of the building lies exactly on the page, so every room is an ordinary button with ordinary text in front of the drawing. The camera only moves behind that plane.
+- `src/ui/hospital/Hospital.tsx` measures the rooms from the page layout and loads the 3D code after the page is there.
+- Nothing is drawn while nothing moves. With "reduce motion" switched on the building holds still, and without WebGL the same rooms are shown flat.
+- The way a question takes is computed by the same functions as the rest of the site (`src/architectures/healthcareAsk.ts`).
+
+Rules of thumb: `core/`, `data/` and `sim/` never import from `ui/`; texts live in `src/architectures/`.
