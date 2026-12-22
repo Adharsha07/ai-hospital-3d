@@ -1,12 +1,13 @@
 import {
-  CapsuleGeometry, CurvePath, CylinderGeometry, DirectionalLight, DoubleSide, Group, HemisphereLight, LineCurve3, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial,
-  NeutralToneMapping, PCFShadowMap, Path, PerspectiveCamera, PlaneGeometry, PMREMGenerator, PointLight, QuadraticBezierCurve3, Scene, ShaderMaterial, Shape, ShapeGeometry,
-  SphereGeometry, TorusGeometry, TubeGeometry, Vector3, WebGLRenderer, type Object3D, type Texture,
+  CurvePath, DirectionalLight, Group, HemisphereLight, LineCurve3, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, NeutralToneMapping, PCFShadowMap, Path,
+  PerspectiveCamera, PlaneGeometry, PMREMGenerator, PointLight, QuadraticBezierCurve3, Scene, Shape, ShapeGeometry, SphereGeometry, TorusGeometry, TubeGeometry, Vector3,
+  WebGLRenderer, type Object3D,
 } from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { TripEnd } from '../../core/types';
-import { corners, kit, NIGHT, picture, type Mat } from './kit';
-import { clamp, ease, furnish, verdict, type Act, type News } from './rooms';
+import { NIGHT, type Mat } from './kit';
+import { glassTube, makeCapsule, shell } from './shell';
+import { clamp, ease, verdict, type Act, type News } from './rooms';
 
 /**
  * The hospital in 3D: a building without its front wall, one room per segment, and a pneumatic tube that carries the
@@ -15,6 +16,10 @@ import { clamp, ease, furnish, verdict, type Act, type News } from './rooms';
  */
 export interface Room { id: string; x: number; y: number; w: number; h: number }
 export interface Layout { width: number; height: number; rooms: Room[] }
+const LIFE_FPS = 30;
+/** Seconds between two rooms showing what they do, while nobody asks. */
+const TURN_S = 3.4;
+
 /** Rooms on the way of the question in order, how many it has reached, and whether the answer goes back to the first. */
 export interface Way { stops: string[]; at: number; back: boolean; helper?: string; end: TripEnd }
 export interface Hospital {
@@ -25,12 +30,10 @@ export interface Hospital {
   /** Where the visitor looks from: -1 to 1 in both directions. */
   look(x: number, y: number): void;
   hover(id: string | null): void;
+  /** Everyday life in the rooms: people breathe, blink and work even when nobody asks. Off means that nothing moves by itself. */
+  live(on: boolean): void;
   dispose(): void;
 }
-
-export const ROOM_COLORS: Record<string, string> = {
-  people: '#2f6cc4', door: '#8b4a92', router: '#0e8580', work: '#c98a12', data: '#2f7f52', safety: '#d5573b', quality: '#5a6c7c',
-};
 
 interface Built {
   id: string;
@@ -45,7 +48,10 @@ interface Built {
   dimTo: number;
   /** Seconds since the question arrived; the furniture moves with it. */
   since: number;
+  /** It moves by itself, not because of a question or a visitor. */
+  own?: boolean;
   act: Act;
+  life: (t: number, gaze: number) => void;
 }
 
 export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospital {
@@ -99,6 +105,13 @@ export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospi
   const eye = { x: 0, y: 0, tx: 0, ty: 0 };
   let frame = 0;
   let last = 0;
+  /** Everyday life: it runs slower than a question, at most `LIFE_FPS`, and only on a device that is quick enough. */
+  let alive = false;
+  let clock = 0;
+  let quiet = 0;
+  let turnOf = 0;
+  let tick = 0;
+  let later = 0;
 
   const far = () => Math.max(size.w * 1.15, size.h * 1.15, 700);
   const eyeY = () => -size.h * 0.3;
@@ -155,52 +168,11 @@ export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospi
   }
 
   function room(r: Room): Built {
-    const g = new Group();
-    const u = r.h / 10;
-    const wide = r.w > r.h * 4;
-    const d = wide ? r.h * 1.1 : Math.min(r.h * 1.05, r.w * 0.8);
+    const { group: g, mats, act, life, u, d, x } = shell(r);
     g.matrixAutoUpdate = false;
-    const mats: Mat[] = [];
-    const k = kit(g, u, mats);
-    const flat = (w: number, h: number, color: string, map: Texture, x: number, y: number, z: number, rx = 0, ry = 0, rough = 0.85) => {
-      const o = k.live(new Mesh(new PlaneGeometry(w, h), k.mat(color, { map, roughness: rough })));
-      o.position.set(x, y, z);
-      o.rotation.set(rx, ry, 0);
-      o.receiveShadow = true;
-      g.add(o);
-    };
-    const shade = (sides: [number, number, number, number], reach?: number) => picture(128, 128, (c) => { c.fillStyle = '#fff'; c.fillRect(0, 0, 128, 128); corners(c, sides, reach); });
-    const color = ROOM_COLORS[r.id] ?? '#5a6c7c';
-    // hospital corridors are painted in two halves, with a rail to hold on to: the colour of the department below, white above
-    const low = r.h * 0.36;
-    const wall = '#f7faf8';
-    for (const [w, x, z, ry] of [[r.w, 0, -d, 0], [d, -r.w / 2, -d / 2, Math.PI / 2], [d, r.w / 2, -d / 2, -Math.PI / 2]]) {
-      const out = new Vector3(ry > 0 ? 1 : ry < 0 ? -1 : 0, 0, ry ? 0 : 1).multiplyScalar(0.6);
-      flat(w, r.h, wall, shade([0.3, 0.2, 0, 0.2]), x, r.h / 2, z, 0, ry);
-      flat(w, low, color, shade([0, 0.28, 0.4, 0.28]), x + out.x, low / 2, z + out.z, 0, ry, 0.6);
-      const long = w / u;
-      const rail = k.add(ry ? k.box(0.24, 0.34, long) : k.box(long, 0.34, 0.24), k.mat('#ffffff'), (x + out.x) / u, low / u, (z + out.z) / u);
-      rail.castShadow = false;
-      const skirt = k.add(ry ? k.box(0.16, 0.45, long) : k.box(long, 0.45, 0.16), k.mat('#ffffff'), (x + out.x) / u, 0.22, (z + out.z) / u);
-      skirt.castShadow = false;
-    }
-    // a shiny floor of tiles, with the line in it that leads the way
-    const cols = Math.round(r.w / (u * 1.9)), rows = Math.round(d / (u * 1.9));
-    const floor = picture(Math.min(1024, cols * 40), rows * 40, (c) => {
-      const { width: W, height: H } = c.canvas;
-      for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) { c.fillStyle = (i + j) % 2 ? '#e9f0ee' : '#dbe5e3'; c.fillRect((i * W) / cols, (j * H) / rows, W / cols + 1, H / rows + 1); }
-      c.fillStyle = color; c.fillRect(0, H * 0.83, W, H * 0.055);
-      corners(c, [0.42, 0.3, 0, 0.3], 0.35);
-    });
-    flat(r.w, d, '#ffffff', floor, 0, 0, -d / 2, -Math.PI / 2, 0, 0.28);
-    flat(r.w, d, '#eef3f2', shade([0, 0.2, 0.3, 0.2]), 0, r.h, -d / 2, Math.PI / 2);
-    const X = r.w / 2 / u;
-    const act = furnish(r.id, k, X, -d / u);
-    k.join(g);
     const l = lean(-r.y, r.h);
-    const x = { people: -X * 0.24, door: X * 0.62, router: X * 0.7, safety: X * 0.66 }[r.id] ?? 0;
     return {
-      id: r.id, group: g, at: new Vector3(r.x + r.w / 2, -r.y - r.h, 0), lean: l, center: new Vector3(r.x + r.w / 2, -r.y - r.h * 0.2 + l * d * 0.62, -d * 0.62), mats,
+      id: r.id, group: g, at: new Vector3(r.x + r.w / 2, -r.y - r.h, 0), lean: l, life, center: new Vector3(r.x + r.w / 2, -r.y - r.h * 0.2 + l * d * 0.62, -d * 0.62), mats,
       spot: new Vector3(x * u, r.h * 0.72, -d * 0.2), dim: 0, dimTo: 0, since: still ? 99 : -1, act,
     };
   }
@@ -231,11 +203,7 @@ export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospi
       return best / N;
     });
     // glass: almost nothing in the middle, bright at the edges, and one long shine along the top
-    const glass = new Mesh(new TubeGeometry(curve as never, 420, u * 0.74, 20, true), new ShaderMaterial({
-      transparent: true, depthWrite: false, side: DoubleSide,
-      vertexShader: 'varying vec3 vN; varying vec3 vP; varying float vUp; void main() { vN = normalize(normalMatrix * normal); vUp = normal.y; vec4 p = modelViewMatrix * vec4(position, 1.0); vP = p.xyz; gl_Position = projectionMatrix * p; }',
-      fragmentShader: 'varying vec3 vN; varying vec3 vP; varying float vUp; void main() { vec3 n = normalize(vN); float f = 1.0 - abs(dot(n, normalize(-vP))); float edge = smoothstep(0.25, 1.0, f); float shine = gl_FrontFacing ? smoothstep(0.9, 1.0, dot(n, normalize(vec3(-0.35, 0.62, 0.7)))) : 0.0; vec3 c = mix(vec3(0.62, 0.86, 0.9), vec3(0.2, 0.5, 0.58), edge); gl_FragColor = vec4(mix(c, vec3(1.0), shine), 0.13 + edge * 0.5 + shine * 0.75); }',
-    }));
+    const glass = new Mesh(new TubeGeometry(curve as never, 420, u * 0.74, 20, true), glassTube());
     glass.renderOrder = 2;
     world.add(glass);
     const metal = new MeshStandardMaterial({ color: '#7d959e', metalness: 0.85, roughness: 0.28 });
@@ -248,17 +216,11 @@ export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospi
       c.castShadow = true;
       world.add(c);
     }
-    capsule = new Group();
-    const red = new MeshStandardMaterial({ color: '#ff5a36', emissive: '#ff4a22', emissiveIntensity: 0.55, roughness: 0.25 });
-    const body = new Mesh(new CapsuleGeometry(u * 0.5, u * 1.15, 8, 20), red);
-    const band = new Mesh(new CylinderGeometry(u * 0.54, u * 0.54, u * 0.5, 20), new MeshStandardMaterial({ color: '#ffffff', emissive: '#ffffff', emissiveIntensity: 0.45, roughness: 0.3 }));
-    body.rotation.x = band.rotation.x = Math.PI / 2;
+    capsule = makeCapsule(u);
     // the light is always there and only its strength changes: a light that comes and goes makes every material start over
     glow = new PointLight('#ff8a5c', 0, u * 16);
     glow.userData.full = 6500 * (u / 15) ** 2;
     world.add(glow);
-    capsule.add(body, band);
-    for (const e of [-1, 1]) { const felt = new Mesh(new TorusGeometry(u * 0.52, u * 0.07, 8, 20), new MeshStandardMaterial({ color: '#22333b' })); felt.position.z = e * u * 0.62; capsule.add(felt); }
     capsule.visible = show;
     world.add(capsule);
     // the streak behind it, as long as it is fast
@@ -306,7 +268,7 @@ export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospi
     rooms.forEach((r) => {
       const k = w.stops.indexOf(r.id);
       const lit = k >= 0 && k < at;
-      if (lit && k > reached) r.since = now ? 99 : 0;
+      if (lit && k > reached) { r.since = now ? 99 : 0; r.own = false; }
       r.dimTo = lit ? 0 : 1;
     });
     reached = at - 1;
@@ -319,7 +281,7 @@ export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospi
   function draw(t: number) {
     frame = 0;
     // real time, so that a slow device shows fewer pictures and not a slower question
-    const dt = Math.min(busyBefore ? 0.25 : 0.03, (t - last) / 1000 || 0.016);
+    const dt = Math.min(busyBefore ? 0.25 : alive ? 0.08 : 0.03, (t - last) / 1000 || 0.016);
     if (busyBefore) {
       slow += (dt * 1000 - slow) * 0.3;
       count++;
@@ -328,6 +290,13 @@ export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospi
     busyBefore = true;
     last = t;
     let busy = false;
+    const lively = alive && !still && less === 0 && intro >= 2;
+    if (lively) {
+      clock += dt;
+      quiet += dt;
+      // the rooms take turns, as long as no question is on show
+      if (!current && quiet > TURN_S && rooms.length) { quiet = 0; const r = rooms[turnOf++ % rooms.length]; if (r.since < 0 || r.since >= 4) { r.since = 0; r.own = true; } }
+    }
     // the drawing opens up into rooms, one after the other
     if (!born) born = t;
     const age = (t - born) / 1000;
@@ -335,8 +304,10 @@ export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospi
       const k = still ? 1 : ease(clamp((age - 0.15 - i * 0.09) / 0.8));
       place(r, Math.max(0.002, k));
       if (k < 1) busy = true;
-      if (r.since >= 0 && r.since < 4) { r.since += dt; busy = true; }
+      if (r.since >= 0 && r.since < 4) { r.since += dt; if (!r.own || !lively) busy = true; } else r.own = false;
       r.act(Math.max(0, r.since), news(r));
+      // everybody looks a little towards the pointer
+      if (!still) r.life(clock, clamp((eye.x + 1) / 2) * 2 - 1);
       if (Math.abs(r.dimTo - r.dim) > 0.004) { r.dim += (r.dimTo - r.dim) * Math.min(1, dt * 7); busy = true; } else r.dim = r.dimTo;
       const soft = hovered && hovered !== r.id ? Math.max(r.dim, 0) : r.dim;
       for (const m of r.mats) {
@@ -392,10 +363,13 @@ export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospi
     // too slow: fewer pixels while things move, then fewer new shadows; at rest it is always drawn in full
     const ratio = busy && less > 0 ? Math.min(1, sharp) * (less > 1 ? 0.75 : 1) : sharp;
     if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
-    renderer.shadowMap.autoUpdate = !busy || less < 2;
-    if (count % 6 === 0) renderer.shadowMap.needsUpdate = true;
+    tick++;
+    renderer.shadowMap.autoUpdate = busy ? less < 2 : !lively;
+    if (tick % 6 === 0) renderer.shadowMap.needsUpdate = true;
     renderer.render(scene, camera);
-    if (busy) wake(); else busyBefore = false;
+    if (busy) return wake();
+    busyBefore = false;
+    if (lively && !later) later = window.setTimeout(() => { later = 0; if (alive) wake(); }, 1000 / LIFE_FPS - 8);
   }
   // nothing is drawn while nothing moves
   function wake() { if (!frame && ready) frame = requestAnimationFrame(draw); }
@@ -416,7 +390,8 @@ export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospi
     },
     way: (w) => way(w),
     look(x, y) { if (!still) { eye.tx = x; eye.ty = y; wake(); } },
-    hover(id) { hovered = id; const r = rooms.find((x) => x.id === id); if (r && !still && (r.since < 0 || r.since > 1.6)) { r.since = 0; wake(); } },
-    dispose() { gone = true; ready = false; cancelAnimationFrame(frame); frame = -1; free(world); env.dispose(); renderer.dispose(); },
+    hover(id) { hovered = id; const r = rooms.find((x) => x.id === id); if (r && !still && (r.since < 0 || r.since > 1.6)) { r.since = 0; r.own = false; wake(); } },
+    live(on) { alive = on; quiet = 0; wake(); },
+    dispose() { gone = true; ready = false; alive = false; window.clearTimeout(later); cancelAnimationFrame(frame); frame = -1; free(world); env.dispose(); renderer.dispose(); },
   };
 }

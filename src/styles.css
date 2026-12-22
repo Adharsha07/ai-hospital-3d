@@ -1009,3 +1009,52 @@ svg.chart text { font: 11px var(--sans); fill: var(--ink-2); }
 @media (prefers-reduced-motion: reduce) { .hosp, .hosp canvas, .sign { transition: none; } }
 a.tab { text-decoration: none; display: block; }
 @media (max-width: 760px) { a.tab { display: none; } /* the same link is at the bottom of the page */ }
+
+/* ---------- everyday life in the rooms can be stopped ---------- */
+.hosp .calm { position: absolute; right: 14px; bottom: 14px; background: #fff; }
+
+/* ---------- the ride: the same trip, seen from inside the tube ---------- */
+.ride-go { justify-self: start; white-space: nowrap; background: #fff; text-align: left; }
+.ride-go > span:last-child { font-size: 14px; color: var(--ink-2); font-weight: 400; }
+.ride-pill { flex: none; width: 26px; height: 13px; border-radius: 7px; background: linear-gradient(90deg, var(--capsule) 36%, #fff 36% 64%, var(--capsule) 64%); box-shadow: 0 0 0 1.5px var(--ink); }
+.ride { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; overflow: hidden; background: #17323d; color: var(--ink); }
+.ride canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 0.6s; cursor: grab; touch-action: none; }
+.ride canvas:active { cursor: grabbing; }
+.ride.on canvas { opacity: 1; }
+.ride-top { position: absolute; inset: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 18px; color: #fff; background: linear-gradient(rgba(12, 36, 48, 0.85), rgba(12, 36, 48, 0)); pointer-events: none; }
+.ride-top p { margin: 0; font-size: 17px; line-height: 1.35; }
+.ride-top .btn { pointer-events: auto; flex: none; background: #fff; color: var(--ink); }
+.ride-card { position: absolute; left: 20px; bottom: 20px; width: 380px; max-height: calc(100dvh - 110px); display: flex; flex-direction: column; gap: 10px; background: #fff; border-radius: 14px; border-top: 8px solid var(--dept); padding: 14px 18px 16px; transition: border-color 0.4s; }
+.ride-stamps { list-style: none; display: flex; gap: 8px; margin: 0; padding: 0; }
+.ride-stamps button { width: 36px; height: 36px; border-radius: 50%; border: 2px dashed var(--line-strong); background: #fff; color: var(--ink-2); font: 750 16px var(--sans); }
+.ride-stamps .got { border: 2px solid var(--dept); background: var(--dept); color: #fff; animation: stamped 0.45s cubic-bezier(0.2, 1.5, 0.4, 1); }
+.ride-stamps .end-stop { border-color: var(--danger); background: var(--danger); }
+.ride-stamps .end-wait { border-color: #9a5a00; background: #9a5a00; }
+.ride-stamps [aria-current] { outline: 3px solid var(--capsule); outline-offset: 2px; }
+@keyframes stamped { from { transform: scale(2.1) rotate(-24deg); opacity: 0; } }
+.ride-text h2 { display: flex; align-items: center; gap: 10px; font-size: 22px; margin: 0 0 4px; }
+.ride-text .tn { width: 30px; height: 30px; flex: none; border-radius: 7px; display: grid; place-items: center; background: var(--dept); color: #fff; font-size: 17px; }
+.ride-text p { margin: 0; font-size: 17px; line-height: 1.45; }
+.ride-text p + p { margin-top: 6px; }
+.ride-text .small { font-size: 14px; }
+.ride-text, .ride-tech { overflow-wrap: anywhere; }
+.ride-tech { font-size: 13.5px; color: var(--ink-2); overflow-y: auto; min-height: 40px; }
+.ride-tech p { margin: 0; }
+.ride-nav { display: flex; gap: 8px; }
+.ride-nav .btn { justify-content: center; min-height: 44px; }
+.ride-nav .primary { flex: 1; }
+@media (max-width: 760px) {
+  .ride-go { justify-self: stretch; }
+  .ride-top { padding: 10px 12px; }
+  .ride-top p { font-size: 15px; }
+  .ride-top span { display: block; }
+  .ride-card { left: 0; right: 0; bottom: 0; width: auto; max-height: 56dvh; border-radius: 14px 14px 0 0; padding: 12px 14px calc(12px + env(safe-area-inset-bottom)); gap: 8px; }
+  .ride-text p { font-size: 16px; }
+  .ride-text h2 { font-size: 19px; }
+}
+/* a phone on its side */
+@media (max-height: 480px) and (min-width: 600px) {
+  .ride-card { left: 0; bottom: 0; width: 46vw; max-height: calc(100dvh - 58px); border-radius: 0 14px 0 0; padding: 8px 12px; overflow-y: auto; }
+  .ride-tech { overflow: visible; }
+}
+@media (prefers-reduced-motion: reduce) { .ride canvas, .ride-card { transition: none; } .ride-stamps .got { animation: none; } }

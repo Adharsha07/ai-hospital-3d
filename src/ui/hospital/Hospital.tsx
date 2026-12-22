@@ -6,6 +6,9 @@ import type { Hospital as Scene, Way } from './scene';
 /** Colours of the departments, also used for the signs. */
 export const DEPT = ['#2f6cc4', '#8b4a92', '#0e8580', '#8a5c00', '#2f7f52', '#b8432a', '#5a6c7c'];
 
+/** Whether the visitor has stopped the everyday life in the rooms. Kept until the page is closed. */
+let wasCalm = false;
+
 /** Which side of the building the visitor stands on: the pointer on a computer, the scroll position on a phone. */
 function follow(el: HTMLElement, look: (x: number, y: number) => void) {
   const move = (e: PointerEvent) => {
@@ -28,7 +31,7 @@ function follow(el: HTMLElement, look: (x: number, y: number) => void) {
  * The building: rooms are ordinary buttons in a grid (`children`), and the 3D picture is drawn behind them, measured
  * from where they are. Until it has loaded, or without 3D, the same building is shown flat.
  */
-export function Hospital({ segments, way, zoom, children }: { segments: Segment[]; way: Way | null; zoom: string | null; children: ReactNode }) {
+export function Hospital({ segments, way, zoom, rest, children }: { segments: Segment[]; way: Way | null; zoom: string | null; rest?: boolean; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const scene = useRef<Scene | null>(null);
@@ -37,6 +40,8 @@ export function Hospital({ segments, way, zoom, children }: { segments: Segment[
   const still = useReducedMotion();
   const [on, setOn] = useState(false);
   const [origin, setOrigin] = useState('50% 50%');
+  const [calm, setCalm] = useState(wasCalm);
+  const [seen, setSeen] = useState(true);
 
   useEffect(() => {
     const el = box.current!;
@@ -83,12 +88,26 @@ export function Hospital({ segments, way, zoom, children }: { segments: Segment[
     if (r) setOrigin(`${r.offsetLeft + r.offsetWidth / 2}px ${r.offsetTop + r.offsetHeight / 2}px`);
   }, [zoom]);
 
+  // life in the rooms costs power, so only while somebody can see it
+  useEffect(() => {
+    let near = true;
+    const check = () => setSeen(near && !document.hidden);
+    const watch = new IntersectionObserver(([e]) => { near = e.isIntersecting; check(); });
+    watch.observe(box.current!);
+    document.addEventListener('visibilitychange', check);
+    return () => { watch.disconnect(); document.removeEventListener('visibilitychange', check); };
+  }, []);
+  useEffect(() => { scene.current?.live(on && seen && !calm && !rest); }, [on, seen, calm, rest, still]);
+
   const enter = (e: { target: EventTarget }) => scene.current?.hover((e.target as HTMLElement).closest<HTMLElement>('.room')?.dataset.room ?? null);
   return (
     <div className={`hosp ${on ? 'is-3d' : ''} ${zoom ? 'zoom' : ''}`} ref={box} style={{ transformOrigin: origin } as CSSProperties} role={segments.length > 1 ? 'group' : 'presentation'} aria-label={segments.length > 1 ? `The whole system as a hospital with ${segments.length} rooms` : undefined}
       onPointerOver={enter} onFocus={enter}>
       <canvas ref={canvas} aria-hidden="true" />
       {children}
+      {on && !still && segments.length > 1 && (
+        <button className="btn small calm" onClick={() => { wasCalm = !calm; setCalm(!calm); }}>{calm ? 'Start motion' : 'Stop motion'}</button>
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { Architecture, Ask, Segment, Trip, TripEnd } from '../core/types';
 import { useMedia, useReducedMotion } from '../core/player';
 import { Both } from './Controls';
@@ -11,6 +11,8 @@ interface Asked {
   role: string;
   choice?: string;
 }
+const Ride = lazy(() => import('./hospital/Ride'));
+
 /** The last question per architecture, so that coming back from a segment shows it again. Kept until the page is closed. */
 const LAST = new Map<string, Asked>();
 /** How long a question lights up each part of the picture. */
@@ -28,7 +30,7 @@ const TONE: Record<TripEnd, { sign: string; tone: string }> = {
 const ENTER_MS = 420;
 
 /** The whole system in one picture: a room per segment, in the order a question meets them. `at` rooms are lit so far. */
-function Picture({ segments, trip, at, go }: { segments: Segment[]; trip: Trip | null; at: number; go: Go }) {
+function Picture({ segments, trip, at, rest, go }: { segments: Segment[]; trip: Trip | null; at: number; rest: boolean; go: Go }) {
   const reduced = useReducedMotion();
   const [into, setInto] = useState<string | null>(null);
   useEffect(() => {
@@ -39,7 +41,7 @@ function Picture({ segments, trip, at, go }: { segments: Segment[]; trip: Trip |
   const arrived = !!trip && at >= trip.stops.length;
   const way = trip ? { stops: trip.stops.map((s) => s.segment), at, back: trip.end === 'answer', end: trip.end, helper: trip.helper } : null;
   return (
-    <Hospital segments={segments} way={way} zoom={reduced ? null : into}>
+    <Hospital segments={segments} way={way} zoom={reduced ? null : into} rest={rest}>
       {segments.map((s, i) => {
         const k = trip ? trip.stops.findIndex((x) => x.segment === s.id) : -1;
         const lit = k >= 0 && k < at;
@@ -69,6 +71,7 @@ export function AskPicture({ arch, segments, ask, go }: { arch: Architecture; se
   const [role, setRole] = useState(before?.role ?? ask.examples[0].role);
   const trip = useMemo(() => (asked ? ask.run(asked.text, asked.role, asked.choice) : null), [ask, asked]);
   const [at, setAt] = useState(trip ? trip.stops.length : 0);
+  const [riding, setRiding] = useState(false);
   const reduced = useReducedMotion();
   const narrow = useMedia('(max-width: 999px)');
   const chips = useRef<HTMLDivElement>(null);
@@ -93,11 +96,19 @@ export function AskPicture({ arch, segments, ask, go }: { arch: Architecture; se
     if (narrow) window.requestAnimationFrame(() => chips.current?.scrollIntoView({ block: 'start', behavior: reduced ? 'auto' : 'smooth' }));
   };
   const first = ask.examples[0];
+  const typed = (): Asked => (text.trim() ? { text: text.trim(), role } : { text: first.text, role: first.role });
+  /** The same question, seen from inside the tube. The page shows its answer already when the visitor comes back. */
+  const ride = () => {
+    const q = asked && asked.text === text.trim() && asked.role === role ? asked : typed();
+    LAST.set(arch.id, q);
+    setAsked(q); setText(q.text); setRole(q.role); setAt(99);
+    setRiding(true);
+  };
   const now = trip && !arrived ? segments.find((s) => s.id === trip.stops[at - 1].segment) : null;
 
   return (
     <section className="ask" aria-label="Ask a question and see where it goes">
-      <form className="ask-form" onSubmit={(e) => { e.preventDefault(); send(text.trim() ? { text: text.trim(), role } : { text: first.text, role: first.role }); }}>
+      <form className="ask-form" onSubmit={(e) => { e.preventDefault(); send(typed()); }}>
         <p className="ask-as">
           <label htmlFor={`${id}q`}><b>Ask it something</b></label> as{' '}
           <select value={role} aria-label="Who is asking" onChange={(e) => (asked && asked.text === text.trim() ? send({ ...asked, role: e.target.value, choice: undefined }) : setRole(e.target.value))}>
@@ -114,9 +125,16 @@ export function AskPicture({ arch, segments, ask, go }: { arch: Architecture; se
             return <button key={x.label} type="button" className={on ? 'on' : ''} aria-pressed={on} onClick={() => send({ text: x.text, role: x.role })}>{x.label}</button>;
           })}
         </div>
+        <button type="button" className="btn ride-go" onClick={ride}><span aria-hidden="true" className="ride-pill" /><b>Ride along in 3D</b> <span>from inside the tube</span></button>
       </form>
+      {riding && trip && asked && (
+        <Suspense fallback={null}>
+          <Ride key={asked.choice ?? ''} segments={segments} trip={trip} question={asked.text} who={ask.roles.find((r) => r.id === asked.role)?.label ?? ''} onClose={() => setRiding(false)} onRoom={(id) => go(`tour/${id}`)}
+            onChoice={(choice) => { const q = { ...asked, choice }; LAST.set(arch.id, q); setAsked(q); }} />
+        </Suspense>
+      )}
 
-      <Picture segments={segments} trip={trip} at={at} go={go} />
+      <Picture segments={segments} trip={trip} at={at} rest={riding} go={go} />
 
       <div className="ask-out">
         <div role="status" className={`ask-end ${arrived ? TONE[trip.end].tone : ''}`}>

@@ -89,6 +89,19 @@ export function kit(g: Group, u: number, mats: Mat[]) {
   const turned = (line: [number, number][], n = 24) => new LatheGeometry(line.map(([r, y]) => new Vector2(r * u, y * u)), n);
   const group = (x: number, y: number, z: number, parent: Object3D = g) => { const o = new Group(); o.position.set(x * u, y * u, z * u); parent.add(o); return o; };
 
+  /** Everybody in the room, so that they can breathe, blink and look around. The furniture moves `head`; life moves `neck`. */
+  const cast: { p: Group; neck: Group; eyes: Group; size: number; turn: number; robot: boolean }[] = [];
+  function life(t: number, gaze: number) {
+    cast.forEach((c, i) => {
+      const own = i * 1.7;
+      c.p.scale.y = c.size * (1 + Math.sin(t * (c.robot ? 2.6 : 1.7) + own) * 0.012);
+      c.neck.rotation.z = Math.sin(t * 0.8 + own) * 0.045;
+      c.neck.rotation.y = Math.max(-0.6, Math.min(0.6, gaze * 0.55 - c.turn * Math.abs(gaze) * 0.5 + Math.sin(t * 0.37 + own * 2) * 0.16));
+      const blink = (t * 0.27 + i * 0.37) % 1;
+      c.eyes.scale.y = blink > 0.965 ? 0.12 : 1;
+    });
+  }
+
   function person(x: number, z: number, l: Looks): Person {
     const p = group(x, 0, z);
     p.rotation.y = l.turn ?? 0;
@@ -110,10 +123,13 @@ export function kit(g: Group, u: number, mats: Mat[]) {
       add(ball(0.12, 10), mat('#c9d6da'), 0, 2.5, 0.6, p);
     }
     add(pole(0.2, 0.22, 0.4, 12), skin, 0, 3.5, 0, p);
-    const head = group(0, 4.1, 0, p);
+    const neck = group(0, 4.1, 0, p);
+    const head = group(0, 0, 0, neck);
+    const eyes = group(0, 0.04, 0, head);
+    cast.push({ p, neck, eyes, size: 1, turn: l.turn ?? 0, robot: false });
     add(ball(0.6, 24), skin, 0, 0, 0, head).scale.set(0.96, 1.06, 0.96);
     for (const s of [-1, 1]) {
-      add(ball(0.085, 10), dark, s * 0.21, 0.04, 0.555, head);
+      add(ball(0.085, 10), dark, s * 0.21, 0, 0.555, eyes);
       if (l.style !== 'scarf' && l.style !== 'long') add(ball(0.13, 10), skin, s * 0.58, -0.02, 0, head);
     }
     const smile = add(ring(0.17, 0.035, Math.PI * 0.8, 12), mat('#8c3f33'), 0, -0.14, 0.56, head);
@@ -155,11 +171,14 @@ export function kit(g: Group, u: number, mats: Mat[]) {
     add(pole(0.2, 0.2, 0.4, 12), dark, 0, 0.5, 0, p);
     add(turned([[0, 0.65], [0.62, 0.65], [0.86, 1.1], [0.88, 1.7], [0.66, 2.15], [0, 2.25]]), shell, 0, 0, 0, p);
     add(turned([[0.875, 1.2], [0.9, 1.42], [0.895, 1.62]]), tint, 0, 0, 0, p);
-    const head = group(0, 2.95, 0, p);
+    const neck = group(0, 2.95, 0, p);
+    const head = group(0, 0, 0, neck);
+    const eyes = group(0, 0.03, 0, head);
+    cast.push({ p, neck, eyes, size, turn: 0, robot: true });
     add(box(1.7, 1.25, 1.2, 0.42), shell, 0, 0, 0, head);
     add(box(1.36, 0.82, 0.2, 0.09), dark, 0, 0, 0.55, head);
     for (const s of [-1, 1]) {
-      add(ball(0.15, 12), face, s * 0.32, 0.03, 0.63, head).scale.z = 0.5;
+      add(ball(0.15, 12), face, s * 0.32, 0, 0.63, eyes).scale.z = 0.5;
       add(pole(0.2, 0.2, 0.2, 14), tint, s * 0.9, 0, 0, head).rotation.z = Math.PI / 2;
     }
     add(pole(0.05, 0.05, 0.45, 8), dark, 0, 0.8, 0, head);
@@ -252,6 +271,6 @@ export function kit(g: Group, u: number, mats: Mat[]) {
       o.add(one);
     });
   }
-  return { u, g, mat, light, add, live, box, ball, pole, pill, ring, turned, group, person, robot, desk, screen, plant, windowAt, join };
+  return { u, g, mat, light, add, live, box, ball, pole, pill, ring, turned, group, person, robot, desk, screen, plant, windowAt, join, life };
 }
 export type Kit = ReturnType<typeof kit>;

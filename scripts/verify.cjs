@@ -154,6 +154,8 @@ async function threeD() {
   await page.goto(BASE);
   await page.waitForSelector('.hosp.is-3d');
   await page.waitForTimeout(5800); // the opening ends by itself
+  await page.locator('.hosp .calm').click();
+  ok('3D: the motion in the rooms can be stopped', (await page.locator('.hosp .calm').innerText()) === 'Start motion');
   const shot = async (p) => (await p.locator('.hosp').screenshot()).toString('base64');
   await page.mouse.move(2, 2);
   await page.waitForTimeout(1500);
@@ -195,6 +197,42 @@ async function threeD() {
   ok('without 3D the same hospital is shown flat, and still answers', (await flat.locator('.hosp.is-3d').count()) === 0 && (await flat.locator('.room.lit').count()) === 6);
   await flat.close();
   errors.splice(said, errors.length, ...errors.slice(said).filter((e) => !/WebGL/i.test(e)));
+}
+
+/** The ride: every kind of ending is reached room by room, with its words on the screen, on a laptop and on a phone. */
+async function ride() {
+  const SMALL = { viewport: { width: 900, height: 600 } };
+  for (const [where, opts, chip, stops, end] of [['laptop', SMALL, 'A hospital rule', 6, 'The answer'], ['phone', PHONE, 'Not allowed', 2, 'Stopped at the front door']]) {
+    const page = await open({ ...opts, reducedMotion: 'reduce' });
+    await page.goto(BASE);
+    await page.locator('.ask-form .presets button', { hasText: chip }).click();
+    await page.click('.ride-go');
+    await page.waitForSelector('.ride.on', { timeout: 40000 });
+    const seen = [];
+    const cut = [];
+    for (;;) {
+      seen.push(await page.locator('.ride-text h2').innerText());
+      if (await page.evaluate(() => [...document.querySelectorAll('.ride-text, .ride-nav')].some((e) => { const r = e.getBoundingClientRect(); return r.top < 0 || r.bottom > window.innerHeight + 1 || r.right > window.innerWidth + 1; }))) cut.push(seen.length);
+      if (await page.locator('.ride-nav button', { hasText: 'Ride again' }).count() || seen.length > 9) break;
+      await page.locator('.ride-nav .primary').click();
+      await page.waitForTimeout(150);
+    }
+    ok(`ride on a ${where}: “${chip}” stops in every room and ends with its result`, seen.length === stops + (end === 'The answer' ? 1 : 0) && seen.at(-1).includes(end) && !cut.length, `${seen.length} stops, ends with “${seen.at(-1)}”${cut.length ? `, cut off at ${cut}` : ''}`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.ride', { state: 'detached' });
+    ok(`ride on a ${where}: Escape leads back to the page with the same result`, (await page.locator('.ask-end h3').innerText()).includes(end) && (await tooWide(page)) <= 0);
+  }
+  const page = await open(SMALL);
+  await page.goto(BASE);
+  await page.click('.ride-go');
+  await page.waitForSelector('.ride.on', { timeout: 40000 });
+  await page.waitForSelector('.ride-stamps .got', { timeout: 40000 });
+  await page.locator('.ride-nav button', { hasText: 'Pause' }).click();
+  await page.waitForTimeout(1200);
+  const shot = async () => (await page.locator('.ride canvas').screenshot()).toString('base64');
+  const a = await shot();
+  await page.waitForTimeout(900);
+  ok('ride: Pause stops all motion', a === (await shot()));
 }
 
 async function hospitalTools() {
@@ -417,14 +455,14 @@ async function phone() {
 
 (async () => {
   browser = await chromium.launch();
-  const parts = { home, playback, threeD, hospitalTools, stages, askPicture, tryHere, tourAndQuiz, reducedMotion, phone };
+  const parts = { home, playback, threeD, ride, hospitalTools, stages, askPicture, tryHere, tourAndQuiz, reducedMotion, phone };
   ['healthcare'].forEach((id) => { parts[`walkthroughs of ${id}`] = () => walkthroughs(id); });
   // the software 3D of a test machine is slow, so it gets the machine to itself; a second argument runs only the parts named in it
   const only = process.argv[3];
   const todo = Object.entries(parts).filter(([name]) => !only || only.split(',').some((o) => name.includes(o)));
-  const alone = todo.filter(([name]) => name === 'threeD');
+  const alone = todo.filter(([name]) => name === 'threeD' || name === 'ride');
   const go = (list) => Promise.all(list.map(([name, part]) => part().catch((e) => ok(`the part “${name}” runs to its end`, false, e.message.split('\n')[0]))));
-  await go(alone);
+  for (const x of alone) await go([x]);
   const rest = todo.filter((x) => !alone.includes(x));
   for (let i = 0; i < rest.length; i += 2) await go(rest.slice(i, i + 2));
 
