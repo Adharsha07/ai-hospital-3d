@@ -25,12 +25,14 @@ export function StartHere({ arch, segments, go }: { arch: Architecture; segments
   useTitle('Start here', arch.name ?? arch.short);
   return (
     <main className="start" data-arch={arch.id} data-view="start">
-      <div className="scn-head">
-        <h2>Follow a question through the hospital</h2>
-        {arch.name && <TechChip text={arch.short} />}
-        <ViewSwitch arch={arch} view="start" go={go} />
+      <div className="night">
+        <div className="scn-head">
+          <h2>Follow a question through the hospital</h2>
+          {arch.name && <TechChip text={arch.short} />}
+          <ViewSwitch arch={arch} view="start" go={go} />
+        </div>
+        {arch.ask ? <AskPicture arch={arch} segments={segments} ask={arch.ask} go={go} /> : <p className="start-lead">{arch.plain ?? arch.summary}</p>}
       </div>
-      {arch.ask ? <AskPicture arch={arch} segments={segments} ask={arch.ask} go={go} /> : <p className="start-lead">{arch.plain ?? arch.summary}</p>}
       <p className="start-act">
         <button className="btn primary" onClick={() => go(`tour/${segments[0].id}`)}>Start with segment 1 →</button>
         <button className="btn" onClick={() => go(arch.defaultScenario)}>Watch a question travel through the map</button>

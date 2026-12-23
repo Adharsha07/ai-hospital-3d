@@ -5,7 +5,7 @@ import {
 } from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { TripEnd } from '../../core/types';
-import { NIGHT, type Mat } from './kit';
+import { NIGHT, OFF, type Mat } from './kit';
 import { glassTube, makeCapsule, shell } from './shell';
 import { clamp, ease, verdict, type Act, type News } from './rooms';
 
@@ -16,6 +16,8 @@ import { clamp, ease, verdict, type Act, type News } from './rooms';
  */
 export interface Room { id: string; x: number; y: number; w: number; h: number }
 export interface Layout { width: number; height: number; rooms: Room[] }
+/** The front of the building at dusk, the same as in the style sheet. */
+const FACADE = '#1b4c5b';
 const LIFE_FPS = 30;
 /** Seconds between two rooms showing what they do, while nobody asks. */
 const TURN_S = 3.4;
@@ -70,9 +72,9 @@ export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospi
   studio.dispose();
   pm.dispose();
   scene.environment = env.texture;
-  scene.environmentIntensity = 0.38;
-  scene.add(new HemisphereLight('#ffffff', '#c4d0cc', 0.72));
-  const sun = new DirectionalLight('#fff1dc', 1.75);
+  scene.environmentIntensity = 0.34;
+  scene.add(new HemisphereLight('#fff6e8', '#b9c8cc', 0.62));
+  const sun = new DirectionalLight('#ffe9c8', 1.7);
   sun.castShadow = true;
   // a little light from both sides, for the side walls
   for (const x of [-1, 1]) { const side = new DirectionalLight('#eaf4ff', 0.55); side.position.set(x, 0.1, 0.25); scene.add(side); }
@@ -155,7 +157,7 @@ export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospi
     if (current) way(current, true);
   }
 
-  /** The white front with a hole for every room: it hides the tube where that goes through a wall. */
+  /** The front with a hole for every room: it hides the tube where that goes through a wall. */
   function facade(l: Layout) {
     const s = new Shape([[0, 0], [l.width, 0], [l.width, -l.height], [0, -l.height]].map(([x, y]) => new Vector3(x, y)) as never);
     for (const r of l.rooms) {
@@ -163,7 +165,7 @@ export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospi
       p.moveTo(r.x, -r.y); p.lineTo(r.x + r.w, -r.y); p.lineTo(r.x + r.w, -r.y - r.h); p.lineTo(r.x, -r.y - r.h); p.closePath();
       s.holes.push(p);
     }
-    const m = new Mesh(new ShapeGeometry(s), new MeshBasicMaterial({ color: '#ffffff', toneMapped: false }));
+    const m = new Mesh(new ShapeGeometry(s), new MeshBasicMaterial({ color: FACADE, toneMapped: false }));
     world.add(m);
   }
 
@@ -213,7 +215,6 @@ export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospi
       const t = q / 24;
       c.position.copy(curve.getPointAt(t));
       c.lookAt(c.position.clone().add(curve.getTangentAt(t)));
-      c.castShadow = true;
       world.add(c);
     }
     capsule = makeCapsule(u);
@@ -312,8 +313,8 @@ export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospi
       const soft = hovered && hovered !== r.id ? Math.max(r.dim, 0) : r.dim;
       for (const m of r.mats) {
         if (m.userData.dim) { m.userData.dim.value = soft; continue; }
-        m.color.copy(m.userData.base).lerp(NIGHT, soft * 0.5).multiplyScalar(1 - soft * 0.42);
-        m.emissiveIntensity = m.userData.glow * (1 - soft * 0.85);
+        m.color.copy(m.userData.base).lerp(NIGHT, soft * OFF.tint).multiplyScalar(1 - soft * OFF.loss);
+        m.emissiveIntensity = m.userData.glow * (1 - soft * 0.9);
       }
     });
     const before = where;

@@ -1,7 +1,7 @@
 import {
-  BackSide, BoxGeometry, CanvasTexture, CatmullRomCurve3, CircleGeometry, Color, CylinderGeometry, DirectionalLight, DynamicDrawUsage, ExtrudeGeometry, Fog, Group,
+  AdditiveBlending, BackSide, BoxGeometry, CanvasTexture, CatmullRomCurve3, CircleGeometry, Color, CylinderGeometry, DirectionalLight, DynamicDrawUsage, ExtrudeGeometry, Fog, Group,
   HemisphereLight, IcosahedronGeometry, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, NeutralToneMapping, PCFShadowMap, PerspectiveCamera,
-  PlaneGeometry, PMREMGenerator, PointLight, Quaternion, RingGeometry, Scene, SphereGeometry, TorusGeometry, TubeGeometry, Vector3, WebGLRenderer, type Material, type Object3D,
+  PlaneGeometry, PMREMGenerator, PointLight, Quaternion, RingGeometry, Scene, SphereGeometry, Sprite, SpriteMaterial, TorusGeometry, TubeGeometry, Vector3, WebGLRenderer, type Material, type Object3D,
 } from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { TripEnd } from '../../core/types';
@@ -48,16 +48,16 @@ export function createRide(canvas: HTMLCanvasElement, plan: RidePlan, still: boo
   renderer.shadowMap.type = PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
   const scene = new Scene();
-  scene.fog = new Fog('#d99a86', 2600, 6500);
+  scene.fog = new Fog('#b98a86', 2200, 6800);
   const pm = new PMREMGenerator(renderer);
   const studio = new RoomEnvironment();
   const env = pm.fromScene(studio, 0.04);
   studio.dispose();
   pm.dispose();
   scene.environment = env.texture;
-  scene.environmentIntensity = 0.4;
-  scene.add(new HemisphereLight('#fff4ea', '#a9bcc0', 0.95));
-  const sun = new DirectionalLight('#ffeeda', 1.7);
+  scene.environmentIntensity = 0.34;
+  scene.add(new HemisphereLight('#ffeedd', '#8fa9b4', 0.78));
+  const sun = new DirectionalLight('#ffe6c6', 1.75);
   sun.castShadow = true;
   Object.assign(sun.shadow.camera, { left: -420, right: 420, top: 420, bottom: -420, near: 50, far: 1700 });
   sun.shadow.mapSize.set(2048, 2048);
@@ -76,7 +76,14 @@ export function createRide(canvas: HTMLCanvasElement, plan: RidePlan, still: boo
     const a = i * turn;
     return new Vector3(Math.sin(a) * (front - z) + Math.cos(a) * x, y, -Math.cos(a) * (front - z) + Math.sin(a) * x);
   };
-  const outside = new MeshStandardMaterial({ color: '#eef3f2', roughness: 0.8 });
+  /** A soft round spot of light. */
+  const pool = picture(128, 128, (c) => {
+    const g = c.createRadialGradient(64, 64, 0, 64, 64, 64);
+    g.addColorStop(0, '#ffffff'); g.addColorStop(0.35, '#8a8a8a'); g.addColorStop(0.7, '#262626'); g.addColorStop(1, '#000000');
+    c.fillStyle = g; c.fillRect(0, 0, 128, 128);
+  });
+  const outside = new MeshStandardMaterial({ color: '#245a6a', roughness: 0.8 });
+  const eaves = new MeshBasicMaterial({ color: '#ffe2ae' });
   const places: Place[] = plan.rooms.map((id, i) => {
     const through = i < n - 1;
     const s = shell({ id, w: W, h: H }, through ? { up: UP, deep: DEEP, r: R * 1.04 } : undefined);
@@ -98,6 +105,12 @@ export function createRide(canvas: HTMLCanvasElement, plan: RidePlan, still: boo
     });
     const top = new Mesh(new BoxGeometry(W + 20, 14, s.d + 14), [outside, outside, new MeshStandardMaterial({ map: roof, roughness: 0.7 }), outside, new MeshStandardMaterial({ color, roughness: 0.6 }), outside]);
     wall(top, 0, H + 9, -s.d / 2 + 2);
+    // a line of light under the edge of the roof, and light that falls out of the room onto the stones
+    wall(new Mesh(new BoxGeometry(W + 8, 3, 3), eaves), 0, H + 1, 7);
+    const spill = new Mesh(new PlaneGeometry(W * 1.25, 230), new MeshBasicMaterial({ map: pool, color: '#e8a268', transparent: true, opacity: 0.22, blending: AdditiveBlending, depthWrite: false, fog: false }));
+    spill.rotation.x = -Math.PI / 2;
+    spill.position.set(0, -1.5, 70);
+    s.group.add(spill);
     scene.add(s.group);
     return { id, group: s.group, mats: s.mats, act: s.act, life: s.life, d: s.d, x: s.x, since: still ? 99 : -1, station: 0 };
   });
@@ -143,37 +156,89 @@ export function createRide(canvas: HTMLCanvasElement, plan: RidePlan, still: boo
   scene.add(glow);
 
   /* ---------- outside: a courtyard, the town and the evening ---------- */
+  /** Rings of stone around the middle, as in the square in front of a hospital. */
+  const paving = () => picture(1024, 1024, (c) => {
+    c.fillStyle = '#c9c6bd'; c.fillRect(0, 0, 1024, 1024);
+    c.translate(512, 512);
+    for (let q = 0; q < 14; q++) {
+      const r = 330 + q * 13, parts = Math.round(r / 5.5);
+      for (let i = 0; i < parts; i++) {
+        const a = ((i + (q % 2) / 2) / parts) * Math.PI * 2, tone = ['#d6d1c5', '#cbc7bd', '#dedacf', '#c2c0b8'][(i * 7 + q * 3) % 4];
+        c.strokeStyle = tone; c.lineWidth = 12; c.beginPath(); c.arc(0, 0, r, a + 0.004, a + (Math.PI * 2) / parts - 0.004); c.stroke();
+      }
+    }
+  });
   const sky = picture(1024, 512, (c) => {
     const g = c.createLinearGradient(0, 0, 0, 512);
-    for (const [at, color] of [[0, '#0c2430'], [0.24, '#1d4a5b'], [0.38, '#5f7f8d'], [0.46, '#e0a08a'], [0.5, '#ffd2a6'], [0.52, '#d99a86'], [1, '#6d7f7a']] as const) g.addColorStop(at, color);
+    for (const [at, color] of [[0, '#0a1f2b'], [0.2, '#123c4c'], [0.33, '#2b6477'], [0.41, '#8d8a96'], [0.46, '#f0977c'], [0.495, '#ffd09c'], [0.52, '#c98c82'], [1, '#4d6a6c']] as const) g.addColorStop(at, color);
     c.fillStyle = g; c.fillRect(0, 0, 1024, 512);
     c.fillStyle = '#fff';
-    for (let i = 0; i < 150; i++) { c.globalAlpha = 0.25 + ((i * 7) % 10) / 14; c.fillRect((i * 389) % 1024, (i * 97) % 150, 1.4, 1.4); }
+    for (let i = 0; i < 220; i++) { c.globalAlpha = 0.25 + ((i * 7) % 10) / 14; const r = i % 9 ? 1.3 : 2; c.fillRect((i * 389) % 1024, (i * 97) % 165, r, r); }
+    // long thin clouds, lit from below
+    for (let i = 0; i < 26; i++) {
+      const x = (i * 211) % 1024, y = 186 + ((i * 17) % 52), long = 46 + ((i * 31) % 60);
+      c.globalAlpha = 0.16 + ((i * 3) % 5) * 0.05;
+      c.fillStyle = y > 212 ? '#ffc9a0' : '#d99b98';
+      for (const dx of [-1024, 0, 1024]) { c.beginPath(); c.ellipse(x + dx, y, long, 2.4 + (i % 3), 0, 0, 7); c.fill(); }
+    }
+    c.globalAlpha = 1;
   });
   scene.add(new Mesh(new SphereGeometry(7000, 40, 24), new MeshBasicMaterial({ map: sky, side: BackSide, fog: false, toneMapped: false })));
   const flat = (o: Mesh, y: number) => { o.rotation.x = -Math.PI / 2; o.position.y = y; o.receiveShadow = true; scene.add(o); };
-  flat(new Mesh(new CircleGeometry(6500, 64), new MeshStandardMaterial({ color: '#5d8f74', roughness: 1 })), -6);
-  flat(new Mesh(new CircleGeometry(front + 70, 64), new MeshStandardMaterial({ color: '#d9dfd8', roughness: 0.95 })), -4);
-  flat(new Mesh(new RingGeometry(front * 0.2, front * 0.62, 64), new MeshStandardMaterial({ color: '#6fae82', roughness: 1 })), -2);
+  flat(new Mesh(new CircleGeometry(6500, 64), new MeshStandardMaterial({ color: '#3f7a66', roughness: 1 })), -6);
+  flat(new Mesh(new CircleGeometry(front + 70, 64), new MeshStandardMaterial({ map: paving(), roughness: 0.9 })), -4);
+  flat(new Mesh(new RingGeometry(front * 0.2, front * 0.62, 64), new MeshStandardMaterial({ color: '#4f9b72', roughness: 1 })), -2);
   // a cross of stone in the middle, as a helicopter would see it
   const cross = new MeshStandardMaterial({ color: '#d5573b', roughness: 0.7 });
   for (const [w, d] of [[110, 34], [34, 110]]) flat(new Mesh(new PlaneGeometry(w, d), cross), w > d ? -1 : -0.6);
-  const leaves = [new MeshStandardMaterial({ color: '#3f8f5b', roughness: 0.9, flatShading: true }), new MeshStandardMaterial({ color: '#69ab70', roughness: 0.9, flatShading: true })];
+  // lamps on the lawn, each with its own spot of light, and flower beds between them
+  const post = new MeshStandardMaterial({ color: '#173642', roughness: 0.5 }), bulb = new MeshBasicMaterial({ color: '#fff0c8', fog: false });
+  const shine = new SpriteMaterial({ map: pool, color: '#ffb868', transparent: true, blending: AdditiveBlending, depthWrite: false, fog: false });
+  const blooms = ['#ff8a66', '#ffcf4a', '#ffffff', '#c58ad0'].map((color) => new MeshStandardMaterial({ color, roughness: 0.8 }));
+  const hedge = new MeshStandardMaterial({ color: '#2f7a55', roughness: 0.95 });
+  for (let i = 0; i < n; i++) {
+    // between two rooms, where they never hide one
+    const a = (i + 0.5) * turn, x = Math.sin(a), z = -Math.cos(a), far = front * 0.8;
+    const pole = new Mesh(new CylinderGeometry(2.6, 4, 116, 10), post), lamp = new Mesh(new SphereGeometry(11, 18, 14), bulb), aura = new Sprite(shine);
+    pole.position.set(x * far, 54, z * far); pole.castShadow = true;
+    lamp.position.set(x * far, 118, z * far);
+    aura.position.copy(lamp.position); aura.scale.setScalar(130);
+    const spot = new Mesh(new PlaneGeometry(300, 300), new MeshBasicMaterial({ map: pool, color: '#c98a4e', transparent: true, opacity: 0.35, blending: AdditiveBlending, depthWrite: false, fog: false }));
+    spot.rotation.x = -Math.PI / 2; spot.position.set(x * far, -1, z * far);
+    const bed = new Mesh(new TorusGeometry(26, 9, 8, 24), hedge);
+    bed.rotation.x = -Math.PI / 2; bed.position.set(x * far, 2, z * far); bed.receiveShadow = true;
+    scene.add(pole, lamp, aura, spot, bed);
+    for (let q = 0; q < 14; q++) {
+      const b = q * 2.399, r = 8 + (q % 4) * 5, flower = new Mesh(new IcosahedronGeometry(4 + (q % 3), 1), blooms[(q + i) % 4]);
+      flower.position.set(x * far + Math.cos(b) * r, 6 + (q % 3) * 2, z * far + Math.sin(b) * r);
+      scene.add(flower);
+    }
+  }
+  const leaves = ['#2c7354', '#4a9468', '#6fae78'].map((color) => new MeshStandardMaterial({ color, roughness: 0.9 }));
   const bark = new MeshStandardMaterial({ color: '#7a5a43', roughness: 1 });
   for (let i = 0; i < 44; i++) {
     // behind the building, where a tree is never in the way
     const a = i * 2.399, far = front + 420 + ((i * 53) % 9) * 95, s = 0.85 + ((i * 7) % 5) * 0.16;
     const tree = new Group();
-    const trunk = new Mesh(new CylinderGeometry(9, 13, 90, 8), bark), crown = new Mesh(new IcosahedronGeometry(62, 1), leaves[i % 2]);
-    trunk.position.y = 40; crown.position.y = 130; crown.scale.y = 1.25;
+    const trunk = new Mesh(new CylinderGeometry(9, 13, 90, 8), bark), crown = new Mesh(new IcosahedronGeometry(58, 2), leaves[i % 3]);
+    trunk.position.y = 40; crown.position.y = 128; crown.scale.y = 1.15;
+    // a few smaller balls make it a tree and not a lollipop
+    for (let q = 0; q < 4; q++) {
+      const part = new Mesh(new IcosahedronGeometry(30 + (q % 2) * 7, 2), leaves[(i + q) % 3]);
+      part.position.set(Math.cos(q * 1.9 + i) * 42, 112 + q * 21, Math.sin(q * 1.9 + i) * 42);
+      tree.add(part);
+    }
     tree.add(trunk, crown);
     tree.position.set(Math.sin(a) * far, 0, -Math.cos(a) * far);
     tree.scale.setScalar(s);
     scene.add(tree);
   }
-  const windows = picture(64, 128, (c) => {
-    c.fillStyle = '#35525f'; c.fillRect(0, 0, 64, 128);
-    for (let x = 0; x < 4; x++) for (let y = 0; y < 9; y++) { c.fillStyle = (x * 5 + y * 3) % 4 < 2 ? '#ffd58c' : '#45636f'; c.fillRect(5 + x * 15, 6 + y * 14, 9, 8); }
+  const windows = picture(128, 256, (c) => {
+    // darker towards the sky, with haze between the houses
+    const wall = c.createLinearGradient(0, 0, 0, 256);
+    wall.addColorStop(0, '#21495a'); wall.addColorStop(1, '#8f7f86');
+    c.fillStyle = wall; c.fillRect(0, 0, 128, 256);
+    for (let x = 0; x < 5; x++) for (let y = 0; y < 12; y++) { const on = (x * 7 + y * 5 + ((x * y) % 3)) % 7 < 3; c.fillStyle = on ? (x + y) % 3 ? '#ffd58c' : '#ffb878' : '#2f5868'; c.fillRect(10 + x * 23, 12 + y * 20, 13, 11); }
   });
   const TOWN = 54;
   const town = new InstancedMesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial({ map: windows }), TOWN);

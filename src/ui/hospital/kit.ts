@@ -34,8 +34,12 @@ export function corners(c: CanvasRenderingContext2D, sides: [number, number, num
   });
 }
 
-/** The colour of a room with the lights off. */
-export const NIGHT = new Color('#8fa3ad');
+/** The colour of a room with the lights off, how much of it covers the furniture, and how much light is lost. */
+export const NIGHT = new Color('#3d6478');
+export const OFF = { tint: 0.62, loss: 0.5 };
+
+/** Something that stands on the floor and keeps the light from it: where, and how far it reaches to both sides. */
+export interface Print { x: number; z: number; w: number; d: number; dark: number }
 
 export interface Person { p: Group; arms: [Group, Group]; head: Group }
 interface Looks { skin: string; hair: string; top: string; legs?: string; coat?: boolean; style?: 'short' | 'bun' | 'long' | 'scarf' | 'cap'; steth?: boolean; turn?: number }
@@ -64,7 +68,8 @@ export function kit(g: Group, u: number, mats: Mat[]) {
     s.uniforms.dim = dim;
     s.uniforms.night = { value: NIGHT };
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float dim; uniform vec3 night;')
-      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, night, dim * 0.5) * (1.0 - dim * 0.42);');
+      .replace('#include <color_fragment>', `#include <color_fragment>
+      diffuseColor.rgb = mix(diffuseColor.rgb, night, dim * ${OFF.tint.toFixed(2)}) * (1.0 - dim * ${OFF.loss.toFixed(2)});`);
   };
   mats.push(plain);
   const matt = new Set<Mat>();
@@ -89,6 +94,10 @@ export function kit(g: Group, u: number, mats: Mat[]) {
   const turned = (line: [number, number][], n = 24) => new LatheGeometry(line.map(([r, y]) => new Vector2(r * u, y * u)), n);
   const group = (x: number, y: number, z: number, parent: Object3D = g) => { const o = new Group(); o.position.set(x * u, y * u, z * u); parent.add(o); return o; };
 
+  /** Shadows right under things. They are painted into the floor, which costs nothing and makes everything stand firmly. */
+  const prints: Print[] = [];
+  const print = (x: number, z: number, w: number, d: number, dark = 0.4) => { prints.push({ x, z, w, d, dark }); };
+
   /** Everybody in the room, so that they can breathe, blink and look around. The furniture moves `head`; life moves `neck`. */
   const cast: { p: Group; neck: Group; eyes: Group; size: number; turn: number; robot: boolean }[] = [];
   function life(t: number, gaze: number) {
@@ -105,6 +114,7 @@ export function kit(g: Group, u: number, mats: Mat[]) {
   function person(x: number, z: number, l: Looks): Person {
     const p = group(x, 0, z);
     p.rotation.y = l.turn ?? 0;
+    print(x, z, 1.15, 0.8, 0.5);
     const skin = mat(l.skin), top = mat(l.top), legs = mat(l.legs ?? '#33495a'), hair = mat(l.hair), dark = mat('#22333b');
     for (const s of [-1, 1]) {
       add(pill(0.27, 1.05), legs, s * 0.31, 0.95, 0, p);
@@ -116,11 +126,24 @@ export function kit(g: Group, u: number, mats: Mat[]) {
       // the shirt under an open coat
       const shirt = add(box(0.34, 1.0, 0.1), mat('#7db7d8'), 0, 2.72, 0.5, p);
       shirt.rotation.x = -0.05;
+      // lapels, buttons and two pockets
+      for (const s of [-1, 1]) {
+        const lapel = add(box(0.15, 0.85, 0.06), mat('#dfe9ea'), s * 0.23, 2.76, 0.53, p);
+        lapel.rotation.set(-0.05, 0, s * 0.2);
+        add(box(0.34, 0.3, 0.05), mat('#dfe9ea'), s * 0.4, 1.55, 0.53, p).rotation.y = s * 0.35;
+      }
+      add(box(0.05, 1.15, 0.04), mat('#c4d2d5'), 0, 1.62, 0.615, p);
     }
     if (l.steth) {
       const s = add(ring(0.34, 0.055, Math.PI), dark, 0, 2.92, 0.5, p);
       s.rotation.set(-0.12, 0, Math.PI);
       add(ball(0.12, 10), mat('#c9d6da'), 0, 2.5, 0.6, p);
+    }
+    // the pass that everybody in a hospital wears
+    if (l.style !== 'cap') {
+      const pass = add(box(0.24, 0.32, 0.04), mat('#ffffff'), -0.34, 2.42, 0.5, p);
+      pass.rotation.y = -0.4;
+      add(box(0.24, 0.1, 0.05), mat('#ff5a36'), -0.34, 2.54, 0.505, p).rotation.y = -0.4;
     }
     add(pole(0.2, 0.22, 0.4, 12), skin, 0, 3.5, 0, p);
     const neck = group(0, 4.1, 0, p);
@@ -128,8 +151,13 @@ export function kit(g: Group, u: number, mats: Mat[]) {
     const eyes = group(0, 0.04, 0, head);
     cast.push({ p, neck, eyes, size: 1, turn: l.turn ?? 0, robot: false });
     add(ball(0.6, 24), skin, 0, 0, 0, head).scale.set(0.96, 1.06, 0.96);
+    const blush = mat(`#${new Color(l.skin).lerp(new Color('#ff5a4a'), 0.17).getHexString()}`);
+    add(ball(0.07, 10), blush, 0, -0.06, 0.6, head);
     for (const s of [-1, 1]) {
-      add(ball(0.085, 10), dark, s * 0.21, 0, 0.555, eyes);
+      add(ball(0.095, 12), dark, s * 0.21, 0, 0.555, eyes);
+      add(ball(0.032, 6), mat('#ffffff'), s * 0.21 + 0.035, 0.04, 0.635, eyes);
+      add(box(0.19, 0.045, 0.05), hair, s * 0.22, 0.2, 0.55, head).rotation.z = -s * 0.12;
+      add(ball(0.1, 10), blush, s * 0.33, -0.13, 0.475, head).scale.z = 0.35;
       if (l.style !== 'scarf' && l.style !== 'long') add(ball(0.13, 10), skin, s * 0.58, -0.02, 0, head);
     }
     const smile = add(ring(0.17, 0.035, Math.PI * 0.8, 12), mat('#8c3f33'), 0, -0.14, 0.56, head);
@@ -148,6 +176,10 @@ export function kit(g: Group, u: number, mats: Mat[]) {
       add(box(0.3, 0.2, 0.08), mat('#ffcf4a'), 0, 0.42, 0.58, head);
     } else {
       cap(0.655, 0.5, -0.55);
+      // a parting: hair falls to one side
+      const fringe = add(ball(0.32, 14), hair, 0.17, 0.42, 0.33, head);
+      fringe.scale.set(1.15, 0.5, 0.62);
+      fringe.rotation.z = -0.35;
       if (l.style === 'bun') add(ball(0.3, 14), hair, 0, 0.62, -0.35, head);
       if (l.style === 'long') add(box(1.16, 1.25, 0.5, 0.22), hair, 0, -0.32, -0.36, head);
     }
@@ -155,6 +187,7 @@ export function kit(g: Group, u: number, mats: Mat[]) {
       const a = group(s * 0.68, 3.02, 0, p);
       a.rotation.z = s * 0.16;
       add(pill(0.2, 0.95), top, 0, -0.6, 0, a);
+      add(pole(0.225, 0.225, 0.16, 12), l.coat ? mat('#dfe9ea') : skin, 0, -1.12, 0, a);
       add(ball(0.2, 12), skin, 0, -1.32, 0, a);
       return a;
     }) as [Group, Group];
@@ -165,12 +198,14 @@ export function kit(g: Group, u: number, mats: Mat[]) {
   function robot(x: number, z: number, color: string, size = 1, y = 0): Person & { face: Mat } {
     const p = group(x, y, z);
     p.scale.setScalar(size);
+    print(x, z, 1.2 * size, 0.9 * size, 0.42);
     const shell = mat('#f4f8f9'), tint = mat(color), dark = mat('#1d3039');
     const face = light('#7df3ff', 0.9);
     add(pole(0.62, 0.78, 0.35), tint, 0, 0.18, 0, p);
     add(pole(0.2, 0.2, 0.4, 12), dark, 0, 0.5, 0, p);
     add(turned([[0, 0.65], [0.62, 0.65], [0.86, 1.1], [0.88, 1.7], [0.66, 2.15], [0, 2.25]]), shell, 0, 0, 0, p);
     add(turned([[0.875, 1.2], [0.9, 1.42], [0.895, 1.62]]), tint, 0, 0, 0, p);
+    add(ball(0.17, 12), face, 0, 1.86, 0.72, p).scale.z = 0.5;
     const neck = group(0, 2.95, 0, p);
     const head = group(0, 0, 0, neck);
     const eyes = group(0, 0.03, 0, head);
@@ -194,8 +229,10 @@ export function kit(g: Group, u: number, mats: Mat[]) {
   }
 
   function desk(x: number, z: number, len: number, deep = 1.8, high = 2.1) {
+    print(x, z, len * 0.56, deep * 0.75, 0.34);
     add(box(len, 0.22, deep), mat('#dcb98c'), x, high, z);
     for (const s of [-1, 1]) add(box(0.2, high - 0.1, deep * 0.86), mat('#ffffff'), x + s * (len / 2 - 0.25), (high - 0.1) / 2, z);
+    add(box(len + 0.04, 0.07, deep + 0.04), mat('#b98f61'), x, high - 0.1, z);
     add(box(len - 0.6, (high - 0.1) * 0.5, 0.12), mat('#eef4f4'), x, high * 0.68, z - deep * 0.3);
   }
   function screen(x: number, y: number, z: number, wide: number, high: number, color: string, turn = 0) {
@@ -212,13 +249,15 @@ export function kit(g: Group, u: number, mats: Mat[]) {
   function plant(x: number, z: number, size = 1) {
     const p = group(x, 0, z);
     p.scale.setScalar(size);
+    print(x, z, 1.1 * size, 0.8 * size, 0.42);
     add(turned([[0, 0], [0.5, 0], [0.72, 1.15], [0.6, 1.15], [0.55, 0.95], [0, 0.95]]), mat('#f0f3f1'), 0, 0, 0, p);
-    const greens = [mat('#3f8f5b'), mat('#57a86f')];
-    for (let i = 0; i < 9; i++) {
-      const a = i * 2.4, up = 0.25 + (i % 3) * 0.24;
+    const greens = [mat('#2f8053'), mat('#4fa66b'), mat('#7cc486')];
+    add(pole(0.56, 0.56, 0.05, 20), mat('#5b4331'), 0, 1.02, 0, p);
+    for (let i = 0; i < 13; i++) {
+      const a = i * 2.4, up = 0.18 + (i % 4) * 0.22;
       const leaf = group(0, 1, 0, p);
       leaf.rotation.set(0, a, 0);
-      const blade = add(ball(0.5, 12), greens[i % 2], Math.sin(up) * 1.05, Math.cos(up) * 1.2, 0, leaf);
+      const blade = add(ball(0.5, 12), greens[i % 3], Math.sin(up) * 1.05, Math.cos(up) * 1.2, 0, leaf);
       blade.scale.set(0.34, 1.75, 0.13);
       blade.rotation.z = -up;
     }
@@ -228,18 +267,35 @@ export function kit(g: Group, u: number, mats: Mat[]) {
     const sky = picture(256, Math.round((256 * h) / w), (c) => {
       const { width: W, height: H } = c.canvas;
       const s = c.createLinearGradient(0, 0, 0, H);
-      s.addColorStop(0, '#8fd0f2'); s.addColorStop(1, '#e8f7fb');
+      s.addColorStop(0, '#123b4c'); s.addColorStop(0.5, '#4f7a8a'); s.addColorStop(0.72, '#f0a486'); s.addColorStop(1, '#ffd2a6');
       c.fillStyle = s; c.fillRect(0, 0, W, H);
-      c.fillStyle = '#ffffff';
-      for (const [a, b, r] of [[0.25, 0.3, 0.09], [0.33, 0.26, 0.12], [0.42, 0.31, 0.08], [0.78, 0.2, 0.07], [0.85, 0.22, 0.05]]) { c.beginPath(); c.arc(a * W, b * H, r * W * 0.8, 0, 7); c.fill(); }
-      c.fillStyle = '#a9c9d6';
-      for (let i = 0; i < 9; i++) c.fillRect((i * W) / 9, H * (0.55 + ((i * 7) % 5) * 0.06), W / 9 - 3, H);
-      c.fillStyle = '#7fbb8c'; c.beginPath(); c.ellipse(W * 0.3, H * 1.05, W * 0.5, H * 0.25, 0, 0, 7); c.ellipse(W * 0.85, H * 1.08, W * 0.4, H * 0.26, 0, 0, 7); c.fill();
+      c.fillStyle = '#fff6df';
+      c.beginPath(); c.arc(W * 0.78, H * 0.24, H * 0.09, 0, 7); c.fill();
+      for (let i = 0; i < 16; i++) c.fillRect((i * 73) % W, (i * 29) % (H * 0.42), 1.6, 1.6);
+      // the town, with the lights on
+      for (let i = 0; i < 9; i++) {
+        const top = H * (0.5 + ((i * 7) % 5) * 0.07), x = (i * W) / 9;
+        c.fillStyle = i % 2 ? '#1d4353' : '#28566a'; c.fillRect(x, top, W / 9 - 2, H);
+        c.fillStyle = '#ffd58c';
+        for (let q = 0; q < 8; q++) if ((i * 5 + q * 3) % 4 < 2) c.fillRect(x + 5 + (q % 2) * 11, top + 6 + (q >> 1) * 10, 5, 5);
+      }
     });
     add(box(w + 0.5, h + 0.5, 0.24), mat('#ffffff'), x, y, z);
-    add(new BoxGeometry(w * u, h * u, 0.06 * u), mat('#ffffff', { map: sky, emissiveMap: sky, emissive: '#ffffff', emissiveIntensity: 0.5 }), x, y, z + 0.12).receiveShadow = false;
+    add(new BoxGeometry(w * u, h * u, 0.06 * u), mat('#ffffff', { map: sky, emissiveMap: sky, emissive: '#ffffff', emissiveIntensity: 0.55 }), x, y, z + 0.12).receiveShadow = false;
     add(box(0.14, h, 0.13), mat('#ffffff'), x, y, z + 0.18);
     add(box(w + 0.9, 0.18, 0.7), mat('#ffffff'), x, y - h / 2 - 0.2, z + 0.25);
+  }
+  /** A picture on the wall that has its own light, in a frame. */
+  function framed(x: number, y: number, z: number, w: number, h: number, frame: string, draw: (c: CanvasRenderingContext2D) => void, glow = 0.35) {
+    const map = picture(256, Math.round((256 * h) / w), draw);
+    add(box(w + 0.3, h + 0.3, 0.18, 0.08), mat(frame), x, y, z + 0.09);
+    const o = add(new BoxGeometry(w * u, h * u, 0.04 * u), mat('#ffffff', { map, emissiveMap: map, emissive: '#ffffff', emissiveIntensity: glow }), x, y, z + 0.2);
+    o.castShadow = o.receiveShadow = false;
+  }
+  function clock(x: number, y: number, z: number) {
+    for (const [r, deep, color] of [[0.82, 0.2, '#22333b'], [0.7, 0.26, '#ffffff']] as const) add(pole(r, r, deep, 32), mat(color), x, y, z + 0.1).rotation.x = Math.PI / 2;
+    for (const [len, turn] of [[0.32, 1.1], [0.5, -0.5]]) add(box(0.08, len, 0.04), mat('#22333b'), x + Math.sin(turn) * len * 0.45, y + Math.cos(turn) * len * 0.45, z + 0.26).rotation.z = -turn;
+    add(ball(0.07, 8), mat('#ff5a36'), x, y, z + 0.28);
   }
   /** Join what never moves, so that a whole room is drawn in a few strokes. */
   function join(o: Object3D) {
@@ -271,6 +327,6 @@ export function kit(g: Group, u: number, mats: Mat[]) {
       o.add(one);
     });
   }
-  return { u, g, mat, light, add, live, box, ball, pole, pill, ring, turned, group, person, robot, desk, screen, plant, windowAt, join, life };
+  return { u, g, mat, light, add, live, box, ball, pole, pill, ring, turned, group, person, robot, desk, screen, plant, windowAt, framed, clock, print, prints, join, life };
 }
 export type Kit = ReturnType<typeof kit>;

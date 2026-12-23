@@ -1,5 +1,5 @@
 import {
-  CapsuleGeometry, CylinderGeometry, DoubleSide, Group, Mesh, MeshStandardMaterial, Path, PlaneGeometry, ShaderMaterial, Shape, ShapeGeometry, TorusGeometry, Vector3,
+  CapsuleGeometry, Color, CylinderGeometry, DoubleSide, Group, Mesh, MeshStandardMaterial, Path, PlaneGeometry, ShaderMaterial, Shape, ShapeGeometry, TorusGeometry,
   type BufferGeometry, type Texture,
 } from 'three';
 import { corners, kit, picture, type Mat } from './kit';
@@ -46,31 +46,71 @@ export function shell(r: { id: string; w: number; h: number }, hole?: Hole) {
   };
   const shade = (sides: [number, number, number, number], reach?: number) => picture(128, 128, (c) => { c.fillStyle = '#fff'; c.fillRect(0, 0, 128, 128); corners(c, sides, reach); });
   const color = ROOM_COLORS[r.id] ?? '#5a6c7c';
-  // hospital corridors are painted in two halves, with a rail to hold on to: the colour of the department below, white above
-  const low = r.h * 0.36;
-  const wall = '#f7faf8';
-  for (const [w, x, z, ry] of [[r.w, 0, -d, 0], [d, -r.w / 2, -d / 2, Math.PI / 2], [d, r.w / 2, -d / 2, -Math.PI / 2]]) {
-    const out = new Vector3(ry > 0 ? 1 : ry < 0 ? -1 : 0, 0, ry ? 0 : 1).multiplyScalar(0.6);
-    flat(w, r.h, wall, shade([0.3, 0.2, 0, 0.2]), x, r.h / 2, z, 0, ry, 0.85, hole && ry ? pierced(w, r.h, hole, Math.sign(ry)) : undefined);
-    flat(w, low, color, shade([0, 0.28, 0.4, 0.28]), x + out.x, low / 2, z + out.z, 0, ry, 0.6);
-    const long = w / u;
-    const rail = k.add(ry ? k.box(0.24, 0.34, long) : k.box(long, 0.34, 0.24), k.mat('#ffffff'), (x + out.x) / u, low / u, (z + out.z) / u);
-    rail.castShadow = false;
-    const skirt = k.add(ry ? k.box(0.16, 0.45, long) : k.box(long, 0.45, 0.16), k.mat('#ffffff'), (x + out.x) / u, 0.22, (z + out.z) / u);
-    skirt.castShadow = false;
-  }
-  // a shiny floor of tiles, with the line in it that leads the way
-  const cols = Math.round(r.w / (u * 1.9)), rows = Math.round(d / (u * 1.9));
-  const floor = picture(Math.min(1024, cols * 40), rows * 40, (c) => {
+  const X = r.w / 2 / u, Z = -d / u;
+  const mixed = (a: string, b: string, t: number) => `#${new Color(a).lerp(new Color(b), t).getHexString()}`;
+  /** Lamps in the ceiling, one every few steps. */
+  const lamps = Math.max(2, Math.round(X / 3.6));
+  /** A wall in the colour of the department: light above, strong below. The lamps draw arches of light on it. */
+  const painted = (w: number, back: boolean) => picture(Math.min(1024, Math.round((w / r.h) * 256)), 256, (c) => {
     const { width: W, height: H } = c.canvas;
-    for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) { c.fillStyle = (i + j) % 2 ? '#e9f0ee' : '#dbe5e3'; c.fillRect((i * W) / cols, (j * H) / rows, W / cols + 1, H / rows + 1); }
-    c.fillStyle = color; c.fillRect(0, H * 0.83, W, H * 0.055);
-    corners(c, [0.42, 0.3, 0, 0.3], 0.35);
+    const upper = c.createLinearGradient(0, 0, 0, H * 0.64);
+    upper.addColorStop(0, mixed(color, '#ffffff', back ? 0.74 : 0.5)); upper.addColorStop(1, mixed(color, '#ffffff', back ? 0.5 : 0.32));
+    c.fillStyle = upper; c.fillRect(0, 0, W, H);
+    const lower = c.createLinearGradient(0, H * 0.64, 0, H);
+    lower.addColorStop(0, mixed(color, '#ffffff', back ? 0.1 : 0)); lower.addColorStop(1, mixed(color, '#0c2b37', back ? 0.3 : 0.42));
+    c.fillStyle = lower; c.fillRect(0, H * 0.64, W, H);
+    // panels below the rail
+    const step = H * 0.3;
+    c.fillStyle = 'rgba(8,30,40,0.16)';
+    for (let x = W / 2 - Math.ceil(W / 2 / step) * step; x < W; x += step) c.fillRect(x, H * 0.66, 1.5, H);
+    corners(c, [0.12, back ? 0.24 : 0, 0.16, back ? 0.24 : 0], 0.22);
+    c.globalCompositeOperation = 'overlay';
+    for (let i = 0; back && i < lamps; i++) {
+      const x = ((i + 0.5) / lamps) * W, reach = H * 0.95;
+      const g = c.createRadialGradient(x, -H * 0.08, 0, x, H * 0.12, reach);
+      g.addColorStop(0, 'rgba(255,248,224,0.95)'); g.addColorStop(0.5, 'rgba(255,240,205,0.5)'); g.addColorStop(1, 'rgba(255,236,200,0)');
+      c.save(); c.translate(x, 0); c.scale(0.62, 1); c.translate(-x, 0); c.fillStyle = g; c.fillRect(x - reach * 1.7, 0, reach * 3.4, H); c.restore();
+    }
+    c.globalCompositeOperation = 'source-over';
   });
-  flat(r.w, d, '#ffffff', floor, 0, 0, -d / 2, -Math.PI / 2, 0, 0.28);
-  flat(r.w, d, '#eef3f2', shade([0, 0.2, 0.3, 0.2]), 0, r.h, -d / 2, Math.PI / 2);
-  const X = r.w / 2 / u;
-  const act = furnish(r.id, k, X, -d / u);
+  // hospital corridors are painted in two halves, with a rail to hold on to
+  const low = r.h * 0.36;
+  const rail = k.mat('#fffaf2'), skirt = k.mat(mixed(color, '#0c2b37', 0.45));
+  for (const [w, x, z, ry] of [[r.w, 0, -d, 0], [d, -r.w / 2, -d / 2, Math.PI / 2], [d, r.w / 2, -d / 2, -Math.PI / 2]]) {
+    const map = painted(w, !ry);
+    const o = k.live(new Mesh(hole && ry ? pierced(w, r.h, hole, Math.sign(ry)) : new PlaneGeometry(w, r.h), k.mat('#ffffff', { map, emissiveMap: map, emissive: '#fff1dc', emissiveIntensity: ry ? 0.3 : 0.2, roughness: 0.8 })));
+    o.position.set(x, r.h / 2, z);
+    o.rotation.y = ry;
+    o.receiveShadow = true;
+    g.add(o);
+    const long = w / u, inward = 0.05 * Math.sign(ry);
+    for (const [m, high, thick, y] of [[rail, 0.26, 0.26, low / u], [skirt, 0.4, 0.14, 0.2]] as const)
+      k.add(ry ? k.box(thick, high, long) : k.box(long, high, thick), m, x / u + inward, y, z / u + (ry ? 0 : 0.05)).castShadow = false;
+  }
+  // a strip of light where the wall meets the ceiling
+  k.add(k.box(X * 2 - 0.4, 0.14, 0.3), k.light('#fff0cf', 1.1), 0, 9.86, Z + 0.25).castShadow = false;
+  const act = furnish(r.id, k, X, Z);
+  // a polished floor: tiles, the light of the lamps, the wall mirrored in it, and a shadow under everything that stands on it
+  const cols = Math.round(X * 2 / 1.9), rows = Math.max(2, Math.round(-Z / 1.9));
+  const floor = picture(Math.min(1024, cols * 80), Math.min(512, rows * 80), (c) => {
+    const { width: W, height: H } = c.canvas;
+    const [one, two] = [mixed(color, '#ffffff', 0.93), mixed(color, '#eef3f4', 0.84)];
+    for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) { c.fillStyle = (i + j) % 2 ? one : two; c.fillRect((i * W) / cols, (j * H) / rows, W / cols + 1, H / rows + 1); }
+    c.fillStyle = color; c.fillRect(0, H * 0.86, W, H * 0.045);
+    const mirror = c.createLinearGradient(0, 0, 0, H * 0.62);
+    mirror.addColorStop(0, color); mirror.addColorStop(1, `${color}00`);
+    c.globalAlpha = 0.42; c.fillStyle = mirror; c.fillRect(0, 0, W, H); c.globalAlpha = 1;
+    const spot = (x: number, y: number, w: number, h: number, stops: [number, string][]) => {
+      const g = c.createRadialGradient(0, 0, 0, 0, 0, 1);
+      stops.forEach(([at, ink]) => g.addColorStop(at, ink));
+      c.save(); c.translate(x, y); c.scale(w, h); c.fillStyle = g; c.fillRect(-1, -1, 2, 2); c.restore();
+    };
+    corners(c, [0.22, 0.2, 0, 0.2], 0.3);
+    for (let i = 0; i < lamps; i++) spot(((i + 0.5) / lamps) * W, H * 0.5, (W / lamps) * 0.62, H * 0.42, [[0, 'rgba(255,250,232,0.85)'], [0.5, 'rgba(255,246,220,0.4)'], [1, 'rgba(255,246,220,0)']]);
+    for (const p of k.prints) spot((p.x / X / 2 + 0.5) * W, (1 - p.z / Z) * H, (p.w / X / 2) * W * 1.25, (p.d / -Z) * H * 1.25, [[0, `rgba(10,34,46,${p.dark})`], [0.55, `rgba(10,34,46,${p.dark * 0.62})`], [1, 'rgba(10,34,46,0)']]);
+  });
+  flat(r.w, d, '#ffffff', floor, 0, 0, -d / 2, -Math.PI / 2, 0, 0.24);
+  flat(r.w, d, '#f4eee2', shade([0, 0.2, 0.3, 0.2]), 0, r.h, -d / 2, Math.PI / 2);
   k.join(g);
   /** Where a sign pops up if a question ends here. */
   const x = { people: -X * 0.24, door: X * 0.62, router: X * 0.7, safety: X * 0.66 }[r.id] ?? 0;

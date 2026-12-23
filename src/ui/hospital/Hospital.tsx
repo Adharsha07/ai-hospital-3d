@@ -103,12 +103,31 @@ export function Hospital({ segments, way, zoom, rest, children }: { segments: Se
   return (
     <div className={`hosp ${on ? 'is-3d' : ''} ${zoom ? 'zoom' : ''}`} ref={box} style={{ transformOrigin: origin } as CSSProperties} role={segments.length > 1 ? 'group' : 'presentation'} aria-label={segments.length > 1 ? `The whole system as a hospital with ${segments.length} rooms` : undefined}
       onPointerOver={enter} onFocus={enter}>
+      {segments.length > 1 && <Roof />}
       <canvas ref={canvas} aria-hidden="true" />
       {children}
       {on && !still && segments.length > 1 && (
         <button className="btn small calm" onClick={() => { wasCalm = !calm; setCalm(!calm); }}>{calm ? 'Start motion' : 'Stop motion'}</button>
       )}
     </div>
+  );
+}
+
+/** What stands on top of the building: the lit sign, the machines and a mast. */
+function Roof() {
+  return (
+    <svg className="roof" viewBox="0 0 900 58" preserveAspectRatio="xMidYMax meet" aria-hidden="true">
+      <g fill="#2b6474">
+        <path d="M60 58V34h74v24zM146 58V42h40v16zM716 58V38h96v20zM640 58V46h50v12z" />
+        <path d="M838 58V24h3v34z" />
+      </g>
+      <g stroke="#184351" strokeWidth="3"><path d="M70 41h54M70 47h54M728 46h72M728 52h72" /></g>
+      <circle className="beacon" cx="839.5" cy="22" r="4" fill="#ff5a36" />
+      <path d="M426 58V46M474 58V46" stroke="#2b6474" strokeWidth="5" />
+      <circle className="halo" cx="450" cy="26" r="26" />
+      <rect x="427" y="3" width="46" height="46" rx="11" fill="#ff5a36" />
+      <path d="M444.5 12h11v8.5h8.5v11h-8.5V40h-11v-8.5H436v-11h8.5z" fill="#fff" />
+    </svg>
   );
 }
 

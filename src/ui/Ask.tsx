@@ -3,6 +3,7 @@ import type { Architecture, Ask, Segment, Trip, TripEnd } from '../core/types';
 import { useMedia, useReducedMotion } from '../core/player';
 import { Both } from './Controls';
 import { DEPT, Hospital } from './hospital/Hospital';
+import { Town } from './hospital/Town';
 import { Glossed } from './Layers';
 import type { Go } from './ViewSwitch';
 
@@ -134,9 +135,10 @@ export function AskPicture({ arch, segments, ask, go }: { arch: Architecture; se
         </Suspense>
       )}
 
+      <div className="dusk" aria-hidden="true"><Town /></div>
       <Picture segments={segments} trip={trip} at={at} rest={riding} go={go} />
 
-      <div className="ask-out">
+      <div className={`ask-out ${trip ? 'on-paper' : ''}`}>
         <div role="status" className={`ask-end ${arrived ? TONE[trip.end].tone : ''}`}>
           {trip && arrived && (
             <>
@@ -154,28 +156,6 @@ export function AskPicture({ arch, segments, ask, go }: { arch: Architecture; se
           </div>
         )}
         {trip && arrived && <div className="ask-tech"><Glossed key={trip.technical} text={trip.technical} lead="Technical" /></div>}
-        {trip && arrived && (
-          <>
-            <h3 className="k">What happened on the way</h3>
-            <ol className="stops">
-              {trip.stops.map((s, i) => {
-                const seg = segments.find((x) => x.id === s.segment)!;
-                const end = i === trip.stops.length - 1 && trip.end !== 'answer';
-                return (
-                  <li key={s.segment} className={end ? `end-${TONE[trip.end].tone}` : ''}>
-                    <span className="n" aria-hidden="true">{segments.indexOf(seg) + 1}</span>
-                    <div>
-                      <button className="link" onClick={() => go(`tour/${seg.id}`)}>{seg.title}</button>
-                      <p>{s.plain}</p>
-                      <div className="stop-tech"><Glossed key={s.technical} text={s.technical} lead="Technical" /></div>
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
-            <p className="small muted">Your browser worked this out with made-up hospital data. Nothing you type is sent anywhere.</p>
-          </>
-        )}
         {!trip && (
           <>
             <p className="ask-tip">This hospital is the whole system: each room is one part of it. Ask something and follow the red capsule, or tap a room to look inside.</p>
@@ -183,6 +163,28 @@ export function AskPicture({ arch, segments, ask, go }: { arch: Architecture; se
           </>
         )}
       </div>
+      {trip && arrived && (
+        <div className="ask-way">
+          <h3 className="k">What happened on the way</h3>
+          <ol className="stops">
+            {trip.stops.map((s, i) => {
+              const seg = segments.find((x) => x.id === s.segment)!;
+              const end = i === trip.stops.length - 1 && trip.end !== 'answer';
+              return (
+                <li key={s.segment} className={end ? `end-${TONE[trip.end].tone}` : ''}>
+                  <span className="n" aria-hidden="true">{segments.indexOf(seg) + 1}</span>
+                  <div>
+                    <button className="link" onClick={() => go(`tour/${seg.id}`)}>{seg.title}</button>
+                    <p>{s.plain}</p>
+                    <div className="stop-tech"><Glossed key={s.technical} text={s.technical} lead="Technical" /></div>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+          <p className="small muted">Your browser worked this out with made-up hospital data. Nothing you type is sent anywhere.</p>
+        </div>
+      )}
     </section>
   );
 }
