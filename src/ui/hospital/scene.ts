@@ -313,6 +313,7 @@ export function createHospital(canvas: HTMLCanvasElement, still: boolean): Hospi
       const soft = hovered && hovered !== r.id ? Math.max(r.dim, 0) : r.dim;
       for (const m of r.mats) {
         if (m.userData.dim) { m.userData.dim.value = soft; continue; }
+        if (m.userData.fade) { m.opacity = m.userData.fade * (1 - soft); continue; }
         m.color.copy(m.userData.base).lerp(NIGHT, soft * OFF.tint).multiplyScalar(1 - soft * OFF.loss);
         m.emissiveIntensity = m.userData.glow * (1 - soft * 0.9);
       }

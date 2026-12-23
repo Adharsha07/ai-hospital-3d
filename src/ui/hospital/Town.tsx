@@ -11,8 +11,16 @@ const HOUSES = [0, 1].map((row) => {
 });
 export function Town() {
   return (
-    <svg className="town" viewBox="0 0 1600 220" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
-      {HOUSES.map((r, i) => <g key={i}><path d={r.walls} fill={i ? '#0a2631' : '#123c4a'} /><path d={r.lights} fill="#ffcf8a" opacity={i ? 0.75 : 0.42} /></g>)}
-    </svg>
+    <>
+      <i className="stars" /><i className="stars late" /><i className="moon" />
+      <svg className="town" viewBox="0 0 1600 220" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+        {HOUSES.map((r, i) => <g key={i}><path d={r.walls} fill={i ? '#0a2631' : '#123c4a'} /><path d={r.lights} fill="#ffcf8a" opacity={i ? 0.75 : 0.42} /></g>)}
+      </svg>
+      <svg className="ambulance" viewBox="0 0 64 34" aria-hidden="true">
+        <path d="M2 27V7a4 4 0 0 1 4-4h34v24zM41 9h9l10 9v9H41z" fill="#fff" /><path d="M44 12h5l6 6H44z" fill="#1c5667" /><path d="M2 18h38v3H2z" fill="#ff5a36" />
+        <path d="M17 6h5v4h4v5h-4v4h-5v-4h-4v-5h4z" fill="#ff5a36" /><rect className="siren" x="33" y="0" width="7" height="3" rx="1" fill="#5fd0ff" />
+        <path d="M60 22l4 1v3h-4z" fill="#ffe2ae" /><g fill="#0a1f28" stroke="#b9d0d4" strokeWidth="2"><circle cx="13" cy="28" r="4.5" /><circle cx="50" cy="28" r="4.5" /></g>
+      </svg>
+    </>
   );
 }

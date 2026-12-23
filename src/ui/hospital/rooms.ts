@@ -147,6 +147,10 @@ export function furnish(id: string, k: Kit, X: number, Z: number): Act {
       });
       desk(-X * 0.62, Z * 0.36, Math.min(X * 0.5, 6));
       const lit = screen(-X * 0.62, 3.45, Z * 0.38, 2.4, 1.6, '#a9ecdf', 0.2);
+      // a water cooler
+      add(box(1.1, 2.3, 1, 0.12), white, X * 0.38, 1.15, Z * 0.84);
+      add(box(0.7, 0.5, 0.1), dark, X * 0.38, 1.6, Z * 0.84 + 0.5);
+      add(turned([[0, 0], [0.42, 0], [0.46, 0.2], [0.46, 1.2], [0.3, 1.45], [0, 1.45]]), mat('#8fd6ea', { roughness: 0.12 }), X * 0.38, 2.3, Z * 0.84);
       const guide = person(X * 0.7, Z * 0.42, { top: '#0e8580', skin: '#7a4c31', hair: '#15100e', style: 'scarf', turn: -0.4 });
       plant(X * 0.91, Z * 0.82, 1.1);
       if (wide) windowAt(X * 0.5, 6.1, Z + 0.15, 9, 3);
@@ -335,6 +339,12 @@ export function furnish(id: string, k: Kit, X: number, Z: number): Act {
       add(box(0.64, 0.12, 2.5), beam, 0, 4.58, 0, gate);
       const curtain = add(box(0.05, 2.3, 2.3), sheet, 0, 3.4, 0, gate);
       curtain.castShadow = curtain.receiveShadow = false;
+      // a drip on wheels
+      add(pole(0.06, 0.06, 5.4, 10), steel, X * 0.42, 2.75, Z * 0.8);
+      add(box(1.1, 0.08, 0.08), steel, X * 0.42, 5.4, Z * 0.8);
+      add(box(0.6, 0.95, 0.24, 0.1), mat('#ffb9a6'), X * 0.42 + 0.42, 4.8, Z * 0.8);
+      for (const a of [0, 1, 2]) add(box(1.3, 0.1, 0.1), dark, X * 0.42, 0.14, Z * 0.8).rotation.y = (a * Math.PI) / 3;
+      print(X * 0.42, Z * 0.8, 0.9, 0.7, 0.35);
       const judge = person(X * 0.66, Z * 0.4, { top: '#ffffff', coat: true, skin: '#e2ae88', hair: '#9a9a9a', turn: -0.45 });
       const pad = group(0, -1.3, 0.25, judge.arms[0]);
       pad.rotation.x = 1.1;

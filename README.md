@@ -25,6 +25,7 @@ node scripts/verify.cjs http://localhost:4173/   # browser checks against `npm r
 ## How the 3D works
 
 - It is evening: the building stands in front of the town (`Town.tsx`) with its lights on, and rooms that a question does not reach go dark. The light of the lamps, the shadow under things and the shine of the floor are painted into the walls and floors in `shell.ts`, so they cost a phone nothing.
+- In the ride the floors and the stones mirror the rooms: the hospital is drawn a second time, upside down. That costs time, so it is the first thing a slow device leaves out.
 - People are people and AI is always a robot, so you can see who does what. Only the specialist that gets the question moves, and the front door stays shut when a question is refused.
 - `src/ui/hospital/scene.ts` draws the building with three.js, `rooms.ts` furnishes and moves the rooms, and `kit.ts` makes the furniture, people and robots. One unit is one CSS pixel, and the front of the building lies exactly on the page, so every room is an ordinary button with ordinary text in front of the drawing. The camera only moves behind that plane.
 - `src/ui/hospital/Hospital.tsx` measures the rooms from the page layout and loads the 3D code after the page is there.

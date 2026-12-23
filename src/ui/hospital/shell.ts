@@ -1,5 +1,5 @@
 import {
-  CapsuleGeometry, Color, CylinderGeometry, DoubleSide, Group, Mesh, MeshStandardMaterial, Path, PlaneGeometry, ShaderMaterial, Shape, ShapeGeometry, TorusGeometry,
+  AdditiveBlending, CapsuleGeometry, Color, CylinderGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Path, PlaneGeometry, ShaderMaterial, Shape, ShapeGeometry, TorusGeometry,
   type BufferGeometry, type Texture,
 } from 'three';
 import { corners, kit, picture, type Mat } from './kit';
@@ -44,7 +44,7 @@ export function shell(r: { id: string; w: number; h: number }, hole?: Hole) {
     o.receiveShadow = true;
     g.add(o);
   };
-  const shade = (sides: [number, number, number, number], reach?: number) => picture(128, 128, (c) => { c.fillStyle = '#fff'; c.fillRect(0, 0, 128, 128); corners(c, sides, reach); });
+  const edges = (sides: [number, number, number, number], reach?: number) => picture(128, 128, (c) => { c.fillStyle = '#fff'; c.fillRect(0, 0, 128, 128); corners(c, sides, reach); });
   const color = ROOM_COLORS[r.id] ?? '#5a6c7c';
   const X = r.w / 2 / u, Z = -d / u;
   const mixed = (a: string, b: string, t: number) => `#${new Color(a).lerp(new Color(b), t).getHexString()}`;
@@ -54,7 +54,7 @@ export function shell(r: { id: string; w: number; h: number }, hole?: Hole) {
   const painted = (w: number, back: boolean) => picture(Math.min(1024, Math.round((w / r.h) * 256)), 256, (c) => {
     const { width: W, height: H } = c.canvas;
     const upper = c.createLinearGradient(0, 0, 0, H * 0.64);
-    upper.addColorStop(0, mixed(color, '#ffffff', back ? 0.74 : 0.5)); upper.addColorStop(1, mixed(color, '#ffffff', back ? 0.5 : 0.32));
+    upper.addColorStop(0, mixed(color, '#ffffff', back ? 0.62 : 0.42)); upper.addColorStop(1, mixed(color, '#ffffff', back ? 0.36 : 0.2));
     c.fillStyle = upper; c.fillRect(0, 0, W, H);
     const lower = c.createLinearGradient(0, H * 0.64, 0, H);
     lower.addColorStop(0, mixed(color, '#ffffff', back ? 0.1 : 0)); lower.addColorStop(1, mixed(color, '#0c2b37', back ? 0.3 : 0.42));
@@ -78,7 +78,7 @@ export function shell(r: { id: string; w: number; h: number }, hole?: Hole) {
   const rail = k.mat('#fffaf2'), skirt = k.mat(mixed(color, '#0c2b37', 0.45));
   for (const [w, x, z, ry] of [[r.w, 0, -d, 0], [d, -r.w / 2, -d / 2, Math.PI / 2], [d, r.w / 2, -d / 2, -Math.PI / 2]]) {
     const map = painted(w, !ry);
-    const o = k.live(new Mesh(hole && ry ? pierced(w, r.h, hole, Math.sign(ry)) : new PlaneGeometry(w, r.h), k.mat('#ffffff', { map, emissiveMap: map, emissive: '#fff1dc', emissiveIntensity: ry ? 0.3 : 0.2, roughness: 0.8 })));
+    const o = k.live(new Mesh(hole && ry ? pierced(w, r.h, hole, Math.sign(ry)) : new PlaneGeometry(w, r.h), k.mat('#ffffff', { map, emissiveMap: map, emissive: '#fff1dc', emissiveIntensity: ry ? 0.42 : 0.24, roughness: 0.8 })));
     o.position.set(x, r.h / 2, z);
     o.rotation.y = ry;
     o.receiveShadow = true;
@@ -86,6 +86,28 @@ export function shell(r: { id: string; w: number; h: number }, hole?: Hole) {
     const long = w / u, inward = 0.05 * Math.sign(ry);
     for (const [m, high, thick, y] of [[rail, 0.26, 0.26, low / u], [skirt, 0.4, 0.14, 0.2]] as const)
       k.add(ry ? k.box(thick, high, long) : k.box(long, high, thick), m, x / u + inward, y, z / u + (ry ? 0 : 0.05)).castShadow = false;
+  }
+  // the lamps themselves, and the light that falls from them through the air
+  const shaft = picture(64, 128, (c) => {
+    c.fillStyle = '#000'; c.fillRect(0, 0, 64, 128);
+    for (let y = 0; y < 128; y++) {
+      const half = 7 + y * 0.19, g = c.createLinearGradient(32 - half, 0, 32 + half, 0), power = (1 - y / 128) ** 1.3;
+      g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.5, `rgba(255,255,255,${power})`); g.addColorStop(1, 'rgba(255,255,255,0)');
+      c.fillStyle = g; c.fillRect(0, y, 64, 1);
+    }
+  });
+  const beam = new MeshBasicMaterial({ map: shaft, color: '#ffd59a', opacity: 0.42, transparent: true, depthWrite: false, blending: AdditiveBlending });
+  Object.assign(beam.userData, { base: beam.color.clone(), fade: beam.opacity });
+  mats.push(beam as unknown as Mat);
+  const bulb = k.light('#fff3d6', 1.3), shade = k.mat(mixed(color, '#0c2b37', 0.35)), cord = k.mat('#22333b');
+  for (let i = 0; i < lamps; i++) {
+    const x = ((i + 0.5) / lamps) * X * 2 - X, z = Z * 0.34;
+    k.add(k.pole(0.03, 0.03, 1.2, 6), cord, x, 9.6, z).castShadow = false;
+    k.add(k.turned([[0.12, 0.62], [0.3, 0.55], [0.72, 0.1], [0.78, 0]], 24), shade, x, 8.75, z).castShadow = false;
+    k.add(k.ball(0.3, 14), bulb, x, 8.85, z).castShadow = false;
+    const o = k.add(new PlaneGeometry(6.4 * u, 7.6 * u), beam as unknown as Mat, x, 5, z);
+    o.castShadow = o.receiveShadow = false;
+    o.renderOrder = 1;
   }
   // a strip of light where the wall meets the ceiling
   k.add(k.box(X * 2 - 0.4, 0.14, 0.3), k.light('#fff0cf', 1.1), 0, 9.86, Z + 0.25).castShadow = false;
@@ -110,7 +132,7 @@ export function shell(r: { id: string; w: number; h: number }, hole?: Hole) {
     for (const p of k.prints) spot((p.x / X / 2 + 0.5) * W, (1 - p.z / Z) * H, (p.w / X / 2) * W * 1.25, (p.d / -Z) * H * 1.25, [[0, `rgba(10,34,46,${p.dark})`], [0.55, `rgba(10,34,46,${p.dark * 0.62})`], [1, 'rgba(10,34,46,0)']]);
   });
   flat(r.w, d, '#ffffff', floor, 0, 0, -d / 2, -Math.PI / 2, 0, 0.24);
-  flat(r.w, d, '#f4eee2', shade([0, 0.2, 0.3, 0.2]), 0, r.h, -d / 2, Math.PI / 2);
+  flat(r.w, d, '#f4eee2', edges([0, 0.2, 0.3, 0.2]), 0, r.h, -d / 2, Math.PI / 2);
   k.join(g);
   /** Where a sign pops up if a question ends here. */
   const x = { people: -X * 0.24, door: X * 0.62, router: X * 0.7, safety: X * 0.66 }[r.id] ?? 0;

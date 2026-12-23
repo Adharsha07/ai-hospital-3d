@@ -1,8 +1,9 @@
 import {
-  AdditiveBlending, BackSide, BoxGeometry, CanvasTexture, CatmullRomCurve3, CircleGeometry, Color, CylinderGeometry, DirectionalLight, DynamicDrawUsage, ExtrudeGeometry, Fog, Group,
-  HemisphereLight, IcosahedronGeometry, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, NeutralToneMapping, PCFShadowMap, PerspectiveCamera,
-  PlaneGeometry, PMREMGenerator, PointLight, Quaternion, RingGeometry, Scene, SphereGeometry, Sprite, SpriteMaterial, TorusGeometry, TubeGeometry, Vector3, WebGLRenderer, type Material, type Object3D,
+  AdditiveBlending, BackSide, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CatmullRomCurve3, CircleGeometry, Color, CylinderGeometry, DirectionalLight, DoubleSide, DynamicDrawUsage, ExtrudeGeometry, Fog, Group,
+  HemisphereLight, IcosahedronGeometry, InstancedMesh, Line, LineBasicMaterial, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, NeutralToneMapping, PCFShadowMap, PerspectiveCamera,
+  PlaneGeometry, PMREMGenerator, PointLight, Points, PointsMaterial, Quaternion, RingGeometry, Scene, SphereGeometry, Sprite, SpriteMaterial, TorusGeometry, TubeGeometry, Vector3, WebGLRenderer, type Material, type Object3D,
 } from 'three';
+import { Reflector } from 'three/addons/objects/Reflector.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { TripEnd } from '../../core/types';
 import { picture, type Mat } from './kit';
@@ -34,6 +35,22 @@ const OPENING_S = 3.6, HOP_S = 2.9, HOME_S = 4.2;
 
 interface Place { id: string; group: Group; mats: Mat[]; act: Act; life: (t: number, gaze: number) => void; d: number; x: number; since: number; station: number }
 interface Pose { at: Vector3; to: Vector3 }
+
+/** What a polished floor mirrors: more when seen from the side, softer the further away it is, and never like glass. */
+const SHINE = {
+  name: 'Shine',
+  uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null } },
+  vertexShader: 'uniform mat4 textureMatrix; attribute float gloss; varying vec4 at; varying vec3 view; varying vec3 up; varying float shine; void main() { at = textureMatrix * vec4(position, 1.0); vec4 v = modelViewMatrix * vec4(position, 1.0); view = v.xyz; up = normalMatrix * vec3(0.0, 0.0, 1.0); shine = gloss; gl_Position = projectionMatrix * v; }',
+  fragmentShader: `uniform sampler2D tDiffuse; varying vec4 at; varying vec3 view; varying vec3 up; varying float shine;
+    void main() {
+      vec2 p = at.xy / at.w; vec3 sum = vec3(0.0); float all = 0.0;
+      for (int i = -3; i <= 3; i++) for (int j = -1; j <= 1; j++) { float k = exp(-float(i * i) * 0.16 - float(j * j) * 0.5); sum += min(texture2D(tDiffuse, p + vec2(float(j) * 0.0016, float(i) * 0.0034)).rgb, vec3(2.0)) * k; all += k; }
+      float low = 1.0 - abs(dot(normalize(view), normalize(up)));
+      gl_FragColor = vec4(sum / all, shine * (0.06 + 0.42 * low * low * low));
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+};
 
 const smooth = (t: number) => { const c = clamp(t); return c * c * (3 - 2 * c); };
 const between = (t: number, a: number, b: number) => smooth((t - a) / (b - a));
@@ -189,10 +206,63 @@ export function createRide(canvas: HTMLCanvasElement, plan: RidePlan, still: boo
   flat(new Mesh(new CircleGeometry(front + 70, 64), new MeshStandardMaterial({ map: paving(), roughness: 0.9 })), -4);
   flat(new Mesh(new RingGeometry(front * 0.2, front * 0.62, 64), new MeshStandardMaterial({ color: '#4f9b72', roughness: 1 })), -2);
   // a cross of stone in the middle, as a helicopter would see it
-  const cross = new MeshStandardMaterial({ color: '#d5573b', roughness: 0.7 });
-  for (const [w, d] of [[110, 34], [34, 110]]) flat(new Mesh(new PlaneGeometry(w, d), cross), w > d ? -1 : -0.6);
+  // It shines at the bottom of a fountain.
+  const POOL = front * 0.17;
+  const cross = new MeshBasicMaterial({ color: '#ff6a48' });
+  for (const [w, d] of [[1, 0.31], [0.31, 1]]) flat(new Mesh(new PlaneGeometry(w * POOL, d * POOL), cross), w > d ? 6 : 6.2);
+  flat(new Mesh(new CircleGeometry(POOL, 48), new MeshStandardMaterial({ color: '#0f5c6e', emissive: '#1a8da0', emissiveIntensity: 0.55, roughness: 0.2 })), 5);
+  const rim = new Mesh(new TorusGeometry(POOL + 5, 9, 12, 64), new MeshStandardMaterial({ color: '#efe6d6', roughness: 0.6 }));
+  flat(rim, 7); rim.castShadow = true;
+  const DROPS = 260;
+  const water = new Points(new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array(DROPS * 3), 3)), new PointsMaterial({ color: '#c8f4ff', size: 5, transparent: true, opacity: 0.85, depthWrite: false, map: pool, blending: AdditiveBlending }));
+  water.frustumCulled = false;
+  scene.add(water);
+  /** Ten jets in a ring, each an arc towards the middle, and one that goes straight up. */
+  function splash(t: number) {
+    const at = water.geometry.getAttribute('position') as BufferAttribute;
+    for (let i = 0; i < DROPS; i++) {
+      const jet = i % 13, s = (t * 0.62 + i * 0.6180339) % 1, high = 4 * s * (1 - s);
+      const a = (Math.min(jet, 9) / 10) * Math.PI * 2, r = jet < 10 ? POOL * (0.88 - 0.62 * s) : POOL * 0.1 * s;
+      const b = jet < 10 ? a : i;
+      at.setXYZ(i, Math.cos(b) * r, 7 + high * (jet < 10 ? 46 : 92), Math.sin(b) * r);
+    }
+    at.needsUpdate = true;
+  }
+  splash(0);
+  // small lights that drift over the lawn
+  const FLIES = 70;
+  const flies = new Points(new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array(FLIES * 3), 3)), new PointsMaterial({ color: '#ffd98a', size: 9, transparent: true, opacity: 0.9, depthWrite: false, map: pool, blending: AdditiveBlending }));
+  flies.frustumCulled = false;
+  scene.add(flies);
+  function drift(t: number) {
+    const at = flies.geometry.getAttribute('position') as BufferAttribute;
+    for (let i = 0; i < FLIES; i++) {
+      const a = i * 2.399 + Math.sin(t * 0.13 + i) * 0.12, r = front * (0.25 + ((i * 37) % 60) / 100);
+      at.setXYZ(i, Math.sin(a) * r, 24 + ((i * 29) % 90) + Math.sin(t * 0.7 + i * 1.3) * 12, Math.cos(a) * r);
+    }
+    at.needsUpdate = true;
+  }
+  drift(0);
+  // strings of lights along the roofs
+  const PER = 13, HANG = H + 74, posts: Vector3[] = [];
+  for (let i = 0; i < n; i++) for (const e of [-1, 1]) posts.push(world(i, e * (W / 2 + 4), HANG, 4));
+  const bulbs = new InstancedMesh(new SphereGeometry(3.6, 10, 8), new MeshBasicMaterial({ color: '#ffffff', fog: false, toneMapped: false }), n * PER);
+  const wires: Vector3[] = [];
+  for (let i = 0; i < n; i++) for (let q = 0; q < PER; q++) {
+    const s = q / (PER - 1), p = posts[i * 2].clone().lerp(posts[i * 2 + 1], s);
+    p.y -= 4 * s * (1 - s) * 34;
+    wires.push(p);
+    bulbs.setMatrixAt(i * PER + q, new Matrix4().makeTranslation(p.x, p.y - 5, p.z));
+    bulbs.setColorAt(i * PER + q, new Color(['#ffe6b0', '#ffb27a', '#ffe6b0', '#ff8a66', '#ffe6b0', '#8fe0e0'][(q + i) % 6]));
+  }
+  scene.add(bulbs, new Line(new BufferGeometry().setFromPoints([...wires, wires[0]]), new LineBasicMaterial({ color: '#16323d' })));
+  for (const p of posts) {
+    const mast = new Mesh(new CylinderGeometry(2.4, 2.4, HANG - H, 8), outside);
+    mast.position.set(p.x, (HANG + H) / 2, p.z);
+    scene.add(mast);
+  }
   // lamps on the lawn, each with its own spot of light, and flower beds between them
-  const post = new MeshStandardMaterial({ color: '#173642', roughness: 0.5 }), bulb = new MeshBasicMaterial({ color: '#fff0c8', fog: false });
+  const post = new MeshStandardMaterial({ color: '#173642', roughness: 0.5 }), bulb = new MeshBasicMaterial({ color: '#fff0c8', fog: false, toneMapped: false });
   const shine = new SpriteMaterial({ map: pool, color: '#ffb868', transparent: true, blending: AdditiveBlending, depthWrite: false, fog: false });
   const blooms = ['#ff8a66', '#ffcf4a', '#ffffff', '#c58ad0'].map((color) => new MeshStandardMaterial({ color, roughness: 0.8 }));
   const hedge = new MeshStandardMaterial({ color: '#2f7a55', roughness: 0.95 });
@@ -238,15 +308,44 @@ export function createRide(canvas: HTMLCanvasElement, plan: RidePlan, still: boo
     const wall = c.createLinearGradient(0, 0, 0, 256);
     wall.addColorStop(0, '#21495a'); wall.addColorStop(1, '#8f7f86');
     c.fillStyle = wall; c.fillRect(0, 0, 128, 256);
-    for (let x = 0; x < 5; x++) for (let y = 0; y < 12; y++) { const on = (x * 7 + y * 5 + ((x * y) % 3)) % 7 < 3; c.fillStyle = on ? (x + y) % 3 ? '#ffd58c' : '#ffb878' : '#2f5868'; c.fillRect(10 + x * 23, 12 + y * 20, 13, 11); }
+    for (let x = 0; x < 5; x++) for (let y = 0; y < 12; y++) { const on = (x * 7 + y * 5 + ((x * y) % 3)) % 7 < 3; c.fillStyle = on ? (x + y) % 3 ? '#e9bd84' : '#cf9470' : '#33596a'; c.fillRect(10 + x * 23, 12 + y * 20, 13, 11); }
   });
-  const TOWN = 54;
+  // the moon, and hills far away
+  const moon = new Mesh(new CircleGeometry(150, 40), new MeshBasicMaterial({ color: '#fff3d8', fog: false, toneMapped: false })), aura = new Sprite(new SpriteMaterial({ map: pool, color: '#c9a98c', transparent: true, opacity: 0.7, blending: AdditiveBlending, depthWrite: false, fog: false }));
+  moon.position.set(2300, 2050, -5600); moon.lookAt(0, 300, 0);
+  aura.position.copy(moon.position).multiplyScalar(0.99); aura.scale.setScalar(1300);
+  scene.add(moon, aura);
+  const ridge = new MeshBasicMaterial({ color: '#5f6f7e', fog: false });
+  for (let i = 0; i < 18; i++) {
+    const a = (i / 18) * Math.PI * 2 + 0.1, hill = new Mesh(new SphereGeometry(1, 24, 10), ridge);
+    hill.scale.set(1150 + ((i * 31) % 5) * 130, 420 + ((i * 47) % 6) * 75, 300);
+    hill.position.set(Math.sin(a) * 5600, -40, -Math.cos(a) * 5600);
+    hill.rotation.y = -a;
+    scene.add(hill);
+  }
+  const TOWN = 84;
   const town = new InstancedMesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial({ map: windows }), TOWN);
   for (let i = 0; i < TOWN; i++) {
-    const a = (i / TOWN) * Math.PI * 2, far = 2900 + ((i * 37) % 7) * 170, tall = 260 + ((i * 29) % 8) * 85;
+    const a = (i / TOWN) * Math.PI * 2, far = 2300 + ((i * 37) % 11) * 170, tall = 230 + ((i * 29) % 11) * 50 + (i % 17 === 0 ? 260 : 0);
     town.setMatrixAt(i, posed.compose(new Vector3(Math.sin(a) * far, tall / 2 - 10, Math.cos(a) * far), spun.setFromAxisAngle(new Vector3(0, 1, 0), a), new Vector3(200 + ((i * 11) % 5) * 26, tall, 180)));
   }
   scene.add(town);
+
+  /* ---------- a shine on the floors and the stones: the hospital once more, upside down ---------- */
+  const ground: number[] = [], shiny: number[] = [];
+  const piece = (gloss: number, ...corner: Vector3[]) => corner.slice(2).forEach((c, i) => { for (const p of [corner[0], corner[i + 1], c]) { ground.push(p.x, -p.z, 0); shiny.push(gloss); } });
+  const middle = new Vector3(), side = front * Math.tan(turn / 2);
+  places.forEach((p, i) => {
+    piece(0.55, middle, world(i, side, 0, 0), world(i, -side, 0, 0));
+    piece(1, world(i, -W / 2, 0, 0), world(i, W / 2, 0, 0), world(i, W / 2, 0, -p.d), world(i, -W / 2, 0, -p.d));
+  });
+  const shape = new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array(ground), 3)).setAttribute('gloss', new BufferAttribute(new Float32Array(shiny), 1));
+  const mirror = new Reflector(shape, { textureWidth: 1024, textureHeight: 640, multisample: 0, clipBias: 0.001, shader: SHINE });
+  Object.assign(mirror.material, { transparent: true, depthWrite: false, side: DoubleSide });
+  mirror.rotation.x = -Math.PI / 2;
+  mirror.position.y = 0.7;
+  mirror.renderOrder = 0;
+  scene.add(mirror);
 
   /* ---------- how it ends ---------- */
   const last = plan.stops.length - 1;
@@ -340,7 +439,8 @@ export function createRide(canvas: HTMLCanvasElement, plan: RidePlan, still: boo
     // a slow device gets fewer pixels
     if (!still && ++seen > 6) {
       slow += (real * 1000 - slow) * 0.08;
-      if (slow > 36 && ratio > 0.6) { ratio = Math.max(0.6, ratio * 0.75); renderer.setPixelRatio(ratio); slow = 16; seen = 0; }
+      if (slow > 36 && mirror.visible) { mirror.visible = false; slow = 16; seen = 0; }
+      else if (slow > 36 && ratio > 0.6) { ratio = Math.max(0.6, ratio * 0.75); renderer.setPixelRatio(ratio); slow = 16; seen = 0; }
     }
     clock += dt;
     frameUp(still ? 1 : Math.min(1, real * 5));
@@ -383,6 +483,7 @@ export function createRide(canvas: HTMLCanvasElement, plan: RidePlan, still: boo
       if (!still) p.life(clock, 0);
       for (const m of p.mats) if (!m.userData.dim) { m.color.copy(m.userData.base); m.emissiveIntensity = m.userData.glow; }
     }
+    if (!still) { splash(clock); drift(clock); }
     const over = stop === final && trip >= 1;
     sign.visible = over;
     if (over) {
@@ -469,6 +570,6 @@ export function createRide(canvas: HTMLCanvasElement, plan: RidePlan, still: boo
       look.tPitch = Math.max(-0.12, Math.min(0.5, look.tPitch + dy * 0.0035));
       wake();
     },
-    dispose() { gone = true; cancelAnimationFrame(frame); free(scene); env.dispose(); renderer.dispose(); },
+    dispose() { gone = true; cancelAnimationFrame(frame); mirror.dispose(); free(scene); env.dispose(); renderer.dispose(); },
   };
 }

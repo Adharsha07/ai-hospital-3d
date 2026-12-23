@@ -299,14 +299,17 @@ export function kit(g: Group, u: number, mats: Mat[]) {
   }
   /** Join what never moves, so that a whole room is drawn in a few strokes. */
   function join(o: Object3D) {
-    const by = new Map<Mat, Mesh[]>();
+    // what throws a shadow and what does not are joined apart
+    const by = new Map<string, Mesh[]>(), kinds = new Map<string, Mat>();
     for (const c of [...o.children]) {
       const m = c as Mesh;
       const kind = matt.has(m.material as Mat) ? plain : (m.material as Mat);
-      if (m.isMesh && !m.userData.live) by.set(kind, [...(by.get(kind) ?? []), m]);
+      const key = m.isMesh ? `${kind.uuid}${m.castShadow}` : '';
+      if (m.isMesh && !m.userData.live) { kinds.set(key, kind); by.set(key, [...(by.get(key) ?? []), m]); }
       else if (!m.isMesh) join(c);
     }
-    by.forEach((list, m) => {
+    by.forEach((list, key) => {
+      const m = kinds.get(key)!;
       if (list.length < 2 && m !== plain) return;
       const geos = list.map((x) => {
         x.updateMatrix();
@@ -320,8 +323,9 @@ export function kit(g: Group, u: number, mats: Mat[]) {
         return q.applyMatrix4(x.matrix);
       });
       const one = new Mesh(mergeGeometries(geos), m);
-      one.castShadow = list.some((x) => x.castShadow);
-      one.receiveShadow = true;
+      one.castShadow = list[0].castShadow;
+      one.receiveShadow = list.some((x) => x.receiveShadow);
+      one.renderOrder = list[0].renderOrder;
       list.forEach((x) => { o.remove(x); x.geometry.dispose(); });
       geos.forEach((q) => q.dispose());
       o.add(one);

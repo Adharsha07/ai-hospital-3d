@@ -101,7 +101,7 @@ export function Hospital({ segments, way, zoom, rest, children }: { segments: Se
 
   const enter = (e: { target: EventTarget }) => scene.current?.hover((e.target as HTMLElement).closest<HTMLElement>('.room')?.dataset.room ?? null);
   return (
-    <div className={`hosp ${on ? 'is-3d' : ''} ${zoom ? 'zoom' : ''}`} ref={box} style={{ transformOrigin: origin } as CSSProperties} role={segments.length > 1 ? 'group' : 'presentation'} aria-label={segments.length > 1 ? `The whole system as a hospital with ${segments.length} rooms` : undefined}
+    <div className={`hosp ${on ? 'is-3d' : ''} ${zoom ? 'zoom' : ''} ${calm ? 'is-calm' : ''}`} ref={box} style={{ transformOrigin: origin } as CSSProperties} role={segments.length > 1 ? 'group' : 'presentation'} aria-label={segments.length > 1 ? `The whole system as a hospital with ${segments.length} rooms` : undefined}
       onPointerOver={enter} onFocus={enter}>
       {segments.length > 1 && <Roof />}
       <canvas ref={canvas} aria-hidden="true" />
