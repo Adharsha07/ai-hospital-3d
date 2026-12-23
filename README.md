@@ -34,4 +34,8 @@ node scripts/verify.cjs http://localhost:4173/   # browser checks against `npm r
 - Otherwise nothing is drawn while nothing moves. With "reduce motion" switched on the building holds still, and without WebGL the same rooms are shown flat.
 - The way a question takes is computed by the same functions as the rest of the site (`src/architectures/healthcareAsk.ts`).
 
+## The system map
+
+`src/ui/Diagram.tsx` draws the map as the floor plan of the same hospital at night. Rooms have the colours of the first page, and their lights are on while something in them matters. A broken wall marks a zone outside the hospital's control. The connections are glass tubes, drawn in one layer under the lines so that tubes that meet run into each other. `Grounds.tsx` holds the decoration in the gaps of the plan, and the faces of the people who ask.
+
 Rules of thumb: `core/`, `data/` and `sim/` never import from `ui/`; texts live in `src/architectures/`.

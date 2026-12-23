@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type RefObject } from 'react';
 import type { Architecture, EdgeDef, NodeDef, Phase, Segment, Step, Zone } from '../core/types';
 import { PHASE_META } from '../core/types';
+import { Grounds, hasPortrait, Portrait } from './Grounds';
 import { boundaryOf, cameraFor, DECISION_CUT, edgePoints, findEdge, labelPoint, nodeName, nodeSize, pathOf, stepFocus, stepLabel, type Rect } from '../core/graph';
 
 interface Props {
@@ -33,8 +34,9 @@ const PHASES: Phase[] = ['ahead', 'request', 'background', 'ops'];
 const TRUST_BOTH = { public: 'unchecked (untrusted)', restricted: 'private (restricted)', external: 'outside (external)', internal: '' } as const;
 const TRUST_TERM = { public: 'untrusted', restricted: 'restricted', external: 'external', internal: '' } as const;
 
-function NodeShape({ n }: { n: NodeDef }) {
+function NodeShape({ n, shadow }: { n: NodeDef; shadow?: boolean }) {
   const { w, h } = nodeSize(n);
+  const cls = shadow ? 'shade' : 'shape';
   const x = -w / 2;
   const y = -h / 2;
   switch (n.kind) {
@@ -42,30 +44,30 @@ function NodeShape({ n }: { n: NodeDef }) {
       const r = 9;
       return (
         <>
-          <path className="shape" d={`M${x} ${y + r} a${w / 2} ${r} 0 0 1 ${w} 0 v${h - 2 * r} a${w / 2} ${r} 0 0 1 ${-w} 0 z`} />
-          <path className="shape-line" d={`M${x} ${y + r} a${w / 2} ${r} 0 0 0 ${w} 0`} />
+          <path className={cls} d={`M${x} ${y + r} a${w / 2} ${r} 0 0 1 ${w} 0 v${h - 2 * r} a${w / 2} ${r} 0 0 1 ${-w} 0 z`} />
+          {!shadow && <path className="shape-line" d={`M${x} ${y + r} a${w / 2} ${r} 0 0 0 ${w} 0`} />}
         </>
       );
     }
     case 'model': {
       const c = 14;
-      return <polygon className="shape" points={`${x + c},${y} ${-x - c},${y} ${-x},${y + c} ${-x},${-y - c} ${-x - c},${-y} ${x + c},${-y} ${x},${-y - c} ${x},${y + c}`} />;
+      return <polygon className={cls} points={`${x + c},${y} ${-x - c},${y} ${-x},${y + c} ${-x},${-y - c} ${-x - c},${-y} ${x + c},${-y} ${x},${-y - c} ${x},${y + c}`} />;
     }
     case 'decision': {
       const c = DECISION_CUT;
-      return <polygon className="shape" points={`${x + c},${y} ${-x - c},${y} ${-x},0 ${-x - c},${-y} ${x + c},${-y} ${x},0`} />;
+      return <polygon className={cls} points={`${x + c},${y} ${-x - c},${y} ${-x},0 ${-x - c},${-y} ${x + c},${-y} ${x},0`} />;
     }
     case 'client':
-      return <rect className="shape" x={x} y={y} width={w} height={h} rx={h / 2} />;
+      return <rect className={cls} x={x} y={y} width={w} height={h} rx={h / 2} />;
     case 'source':
       return (
         <>
-          <path className="shape" d={`M${x} ${y} H${-x - 16} L${-x} ${y + 16} V${-y} H${x} Z`} />
-          <path className="shape-line" d={`M${-x - 16} ${y} V${y + 16} H${-x}`} />
+          <path className={cls} d={`M${x} ${y} H${-x - 16} L${-x} ${y + 16} V${-y} H${x} Z`} />
+          {!shadow && <path className="shape-line" d={`M${-x - 16} ${y} V${y + 16} H${-x}`} />}
         </>
       );
     default:
-      return <rect className="shape" x={x} y={y} width={w} height={h} rx={12} />;
+      return <rect className={cls} x={x} y={y} width={w} height={h} rx={12} />;
   }
 }
 
@@ -236,6 +238,13 @@ export default function Diagram({ arch, steps, index, selected, onSelect, filter
   const inSeg = useMemo(() => (choices ? new Set(choices) : segment ? new Set(segment.nodes) : null), [segment, choices]);
   const zoneIn = (z: Zone) => !inSeg || arch.nodes.some((n) => n.zone === z.id && inSeg.has(n.id));
   const bandNo = (z: Zone) => (arch.segments ?? []).findIndex((s) => arch.nodes.some((n) => n.zone === z.id && s.nodes.includes(n.id))) + 1;
+  const nodeFaded = (n: NodeDef) => dim(n.phases) || (!!step && !focus.has(n.id) && !trail.nodes.has(n.id)) || (!!inSeg && !inSeg.has(n.id));
+  /** The lights are on in a room while something in it matters. */
+  const awake = new Set(arch.nodes.filter((n) => !nodeFaded(n)).map((n) => n.zone));
+  // in a segment: its inner connections stay strong, the ones that lead in or out stay visible, the rest fade
+  const edgeFaded = (e: EdgeDef) => dim([e.phase]) || (!!step && activeEdge?.id !== e.id && !trail.edges.has(e.id)) || (!!inSeg && !inSeg.has(e.from) && !inSeg.has(e.to));
+  // the quiet tubes go under the ones in use, because many of them share a stretch
+  const tubes = [...geo].sort((a, b) => Number(edgeFaded(b.e)) - Number(edgeFaded(a.e)));
   const colorVar = (p: Phase) => `var(--${p})`;
 
   return (
@@ -254,22 +263,38 @@ export default function Diagram({ arch, steps, index, selected, onSelect, filter
             <Marker key={p} id={`arr-${p}`} color={colorVar(p)} />
           ))}
           <Marker id="arr-err" color="var(--danger)" />
+          <Marker id="arr-off" color="#5b828e" />
+          <pattern id="tiles" width="24" height="24" patternUnits="userSpaceOnUse">
+            <path d="M0 0H24M0 0V24" fill="none" stroke="#fff" strokeWidth="1.6" />
+          </pattern>
         </defs>
 
+        <Grounds w={arch.size.w} h={arch.size.h} />
+
         {arch.zones.map((z) => (
-          <g key={z.id} className={`zone trust-${z.trust} ${zoneIn(z) ? (segment ? 'in-seg' : '') : 'faded'}`} aria-hidden="true">
-            <rect x={z.x} y={z.y} width={z.w} height={z.h} rx={20} />
+          <g key={z.id} className={`zone dept-${bandNo(z)} trust-${z.trust} ${awake.has(z.id) ? '' : 'asleep'} ${zoneIn(z) ? (segment ? 'in-seg' : '') : 'faded'}`} aria-hidden="true">
+            <rect className="glow" x={z.x - 9} y={z.y - 9} width={z.w + 18} height={z.h + 18} rx={25} />
+            <rect className="glow" x={z.x - 4} y={z.y - 4} width={z.w + 8} height={z.h + 8} rx={20} />
+            <rect className="floor" x={z.x} y={z.y} width={z.w} height={z.h} rx={16} />
+            <rect className="tiles" x={z.x} y={z.y} width={z.w} height={z.h} rx={16} fill="url(#tiles)" />
+            <rect className="wall" x={z.x} y={z.y} width={z.w} height={z.h} rx={16} />
           </g>
         ))}
 
-        {geo.map(({ e, d, b }) => {
+        {/* the glass of the tubes, all of it under the lines, so tubes that meet run into each other */}
+        {[true, false].map((faded) => (
+          <g key={String(faded)} className={`tubes ${faded ? 'faded' : ''}`} aria-hidden="true">
+            {(['tube-rim', 'tube-glass'] as const).map((c) => tubes.filter(({ e }) => edgeFaded(e) === faded).map(({ e, d }) => <path key={`${c}-${e.id}`} d={d} className={c} />))}
+          </g>
+        ))}
+
+        {tubes.map(({ e, d, b }) => {
           const active = activeEdge?.id === e.id;
           const trailed = trail.edges.has(e.id);
-          // in a segment: its inner connections stay strong, the ones that lead in or out stay visible, the rest fade
-          const faded = dim([e.phase]) || (!!step && !active && !trailed) || (!!inSeg && !inSeg.has(e.from) && !inSeg.has(e.to));
+          const faded = edgeFaded(e);
           return (
             <g key={e.id} className={`edge phase-${e.phase} ${e.quiet ? 'quiet' : ''} ${faded ? 'faded' : ''} ${trailed ? 'trailed' : ''}`} aria-hidden="true">
-              <path d={d} className="edge-line" markerEnd={`url(#arr-${e.phase})`} />
+              <path d={d} className="edge-line" markerEnd={`url(#arr-${faded ? 'off' : e.phase})`} />
               {b && !active && (
                 <g className="boundary" transform={`translate(${b.at[0]} ${b.at[1]})`}>
                   <title>{`Trust boundary: ${b.from} to ${b.to}. ${b.note}`}</title>
@@ -286,7 +311,7 @@ export default function Diagram({ arch, steps, index, selected, onSelect, filter
           .filter(({ e }) => e.tag && activeEdge?.id !== e.id)
           .map(({ e, pts }) => {
             const [lx, ly] = labelPoint(pts);
-            const faded = dim([e.phase]) || (!!step && !trail.edges.has(e.id)) || (!!inSeg && !inSeg.has(e.from) && !inSeg.has(e.to));
+            const faded = edgeFaded(e);
             return (
               <text key={`${e.id}-tag`} x={lx} y={ly - 9} textAnchor="middle" className={`edge-tag ${faded ? 'faded' : ''}`} aria-hidden="true">{e.tag}</text>
             );
@@ -302,11 +327,14 @@ export default function Diagram({ arch, steps, index, selected, onSelect, filter
               return (
                 <g key="active" className={`edge-active ${failed ? 'failed' : ''} phase-${step?.phase ?? e.phase}`} aria-hidden="true">
                   <path d={path} className="edge-glow" />
+                  <path d={path} className="tube-glass" />
                   <path d={path} className={`edge-run ${reduced ? 'still' : ''}`} markerEnd={`url(#${failed ? 'arr-err' : `arr-${step?.phase ?? e.phase}`})`} />
                   {!reduced && !failed && (
-                    <circle r="6.5" className="packet">
-                      <animateMotion dur="1.8s" repeatCount="indefinite" path={path} />
-                    </circle>
+                    <g className="packet">
+                      <rect x="-15" y="-8" width="30" height="16" rx="8" />
+                      <rect className="packet-band" x="-4.5" y="-8" width="9" height="16" />
+                      <animateMotion dur="1.8s" repeatCount="indefinite" path={path} rotate="auto" />
+                    </g>
                   )}
                   {b && (
                     <g className="boundary on" transform={`translate(${b.at[0]} ${b.at[1]})`}>
@@ -320,13 +348,14 @@ export default function Diagram({ arch, steps, index, selected, onSelect, filter
 
         {/* zone names sit above the connections, the active one included, with a halo, so a line that enters a narrow zone never runs through its name */}
         {arch.zones.map((z) => (
-          <g key={`${z.id}-label`} className={zoneIn(z) ? '' : 'faded-band'}><BandLabel z={z} n={bandNo(z)} /></g>
+          <g key={`${z.id}-label`} className={`dept-${bandNo(z)} ${awake.has(z.id) ? '' : 'asleep'}`}><BandLabel z={z} n={bandNo(z)} /></g>
         ))}
 
         {arch.nodes.map((n) => {
           const isFocus = focus.has(n.id);
           const visited = trail.nodes.has(n.id);
-          const faded = dim(n.phases) || (!!step && !isFocus && !visited) || (!!inSeg && !inSeg.has(n.id));
+          const faded = nodeFaded(n);
+          const face = hasPortrait(n.id);
           const meets = n.phases.length > 1;
           const isErr = errorNode === n.id;
           const { title, tech } = nodeName(n);
@@ -337,7 +366,7 @@ export default function Diagram({ arch, steps, index, selected, onSelect, filter
             <g
               key={n.id}
               transform={`translate(${n.x} ${n.y})`}
-              className={`node k-${n.kind} ${isFocus ? 'focus' : ''} ${visited ? 'visited' : ''} ${faded ? 'faded' : ''} ${selected === n.id ? 'selected' : ''} ${isErr ? (step?.error?.severity === 'notice' ? 'notice' : 'error') : ''} ${mark ? `mark-${mark}` : ''}`}
+              className={`node k-${n.kind} ${awake.has(n.zone) ? '' : 'asleep'} ${isFocus ? 'focus' : ''} ${visited ? 'visited' : ''} ${faded ? 'faded' : ''} ${selected === n.id ? 'selected' : ''} ${isErr ? (step?.error?.severity === 'notice' ? 'notice' : 'error') : ''} ${mark ? `mark-${mark}` : ''}`}
               data-id={n.id}
               role="button"
               tabIndex={off ? -1 : 0}
@@ -354,7 +383,9 @@ export default function Diagram({ arch, steps, index, selected, onSelect, filter
               }}
             >
               {meets && <rect className="meet-ring" x={-nodeSize(n).w / 2 - 6} y={-nodeSize(n).h / 2 - 6} width={nodeSize(n).w + 12} height={nodeSize(n).h + 12} rx={n.kind === 'client' ? 40 : 18} />}
+              <g transform="translate(0 5)"><NodeShape n={n} shadow /></g>
               <NodeShape n={n} />
+              {face && <g transform={`translate(${-nodeSize(n).w / 2 + 25} 0) scale(0.95)`}><Portrait id={n.id} /></g>}
               {(() => {
                 const lines = n.label.split('\n');
                 const lift = n.kind === 'store' ? 7 : 0; // the cylinder's top arc takes some room
@@ -374,11 +405,12 @@ export default function Diagram({ arch, steps, index, selected, onSelect, filter
                     return <Fragment key={i}><text className={r.c} y={y} textAnchor="middle">{r.t}</text>{' '}</Fragment>;
                   });
                 }
+                const mid = face ? 21 : 0; // the words move over for the portrait
                 const y0 = (lines.length > 1 ? -14 : -4) + lift;
                 return (
                   <>
-                    {lines.map((l, i) => <Fragment key={i}><text className="node-label" y={y0 + i * 17} textAnchor="middle">{i === 0 && L?.icon ? `${L.icon} ${l}` : l}</text>{' '}</Fragment>)}
-                    <text className="node-sub" y={y0 + (lines.length - 1) * 17 + 18} textAnchor="middle">{n.sub}</text>
+                    {lines.map((l, i) => <Fragment key={i}><text className="node-label" x={mid} y={y0 + i * 17} textAnchor="middle">{i === 0 && L?.icon && !face ? `${L.icon} ${l}` : l}</text>{' '}</Fragment>)}
+                    <text className="node-sub" x={mid} y={y0 + (lines.length - 1) * 17 + 18} textAnchor="middle">{n.sub}</text>
                   </>
                 );
               })()}
